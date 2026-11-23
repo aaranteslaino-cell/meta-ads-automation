@@ -431,11 +431,53 @@ function campanhasForaDosProdutos(){
 }
 
 /**
- * Palavras candidatas a virar produto, tiradas das campanhas órfãs.
- * Fica de fora o que claramente não é nome de produto: data, número, conta,
- * tipo de lance, código de criativo e as palavras que já são produto.
+ * O produto segundo a nomenclatura da A.R NUTRA.
+ *
+ * O Arthur nomeia assim, informado em 23/11/2026:
+ *   DATA | BM | CONTA DE ANÚNCIO | PRODUTO | ESTRUTURA
+ *   13/11 | PROXUS - BM01 | CA05 ES | COGNICLEAR | CBO CC 1-1-14
+ * O produto é sempre o QUARTO campo. Ler a posição é muito melhor que
+ * adivinhar por frequência de palavra, que chegou a sugerir "PROXUS", o nome
+ * da BM, como se fosse produto.
+ */
+function produtoPelaNomenclatura(nome){
+  const p = String(nome||'').split('|').map(x=>x.trim()).filter(Boolean);
+  if(p.length < 4) return '';
+  const v = p[3];
+  // 4º campo que é data, número ou código curto não é nome de produto
+  if(!v || v.length < 3 || /^[\d\s./-]+$/.test(v)) return '';
+  return v.toUpperCase();
+}
+
+/**
+ * Produtos candidatos, tirados das campanhas órfãs.
+ *
+ * Primeiro tenta a nomenclatura, que dá o nome exato. Só cai na contagem de
+ * palavras quando o nome não segue o padrão.
+ *
+ * Por que isto é SUGESTÃO e não cadastro automático: o IniciAmazon usa um
+ * padrão com a mesma cara e os mesmos tokens enxergam as duas operações. Se a
+ * tela aceitasse todo 4º campo como produto, os funis de lá entrariam aqui
+ * sozinhos e quebrariam a separação entre as operações.
  */
 function palavrasCandidatas(orfas){
+  const jaSao = listaProdutos().map(p=>norm(p.match));
+  const porPosicao = {};
+  orfas.forEach(o=>{
+    const v = produtoPelaNomenclatura(o.nome);
+    if(!v || jaSao.includes(norm(v))) return;
+    if(!porPosicao[v]) porPosicao[v] = {campanhas:0, gasto:0};
+    porPosicao[v].campanhas++; porPosicao[v].gasto += o.gasto||0;
+  });
+  const doPadrao = Object.entries(porPosicao)
+    .sort((a,b)=>b[1].gasto-a[1].gasto)
+    .map(([palavra,d])=>({palavra, campanhas:d.campanhas, gasto:d.gasto, doPadrao:true}));
+  if(doPadrao.length) return doPadrao.slice(0,8);
+  return _palavrasPorFrequencia(orfas);
+}
+
+/** Reserva: quando o nome não segue o padrão, conta palavra repetida. */
+function _palavrasPorFrequencia(orfas){
   const fora = /^(cbo|abo|adv|asc|ca\d*|bm\d*|cc|es|us|br|teste|test|escala|scale|frio|quente|lal|novo|nova|vsl|lp|ad|ads|video|img|\d+)$/i;
   const jaEProduto = listaProdutos().map(p=>norm(p.match));
   // Palavra que também aparece em campanha JÁ classificada não distingue nada:
@@ -457,7 +499,7 @@ function palavrasCandidatas(orfas){
       conta[k]=(conta[k]||0)+1;
     });
   });
-  return Object.entries(conta).sort((a,b)=>b[1]-a[1]).slice(0,6).map(([w,n])=>({palavra:w, campanhas:n}));
+  return Object.entries(conta).sort((a,b)=>b[1]-a[1]).slice(0,6).map(([w,n])=>({palavra:w, campanhas:n, doPadrao:false}));
 }
 
 function sugerirProduto(p){
@@ -2211,10 +2253,10 @@ function renderControls(A){
               <b>${orfas.length} campanha(s) gastaram ${fmtMoney0(gastoTotal)} e não entraram em nenhum produto.</b>
               Elas estão invisíveis na tela. Se alguma for sua, acrescente o produto dela acima.
               ${sugestoes.length?`<div class="row" style="gap:5px;margin-top:8px;flex-wrap:wrap">
-                <span class="mini" style="font-weight:700">Sugestões:</span>
+                <span class="mini" style="font-weight:700">${sugestoes[0]&&sugestoes[0].doPadrao?'Produtos detectados pela sua nomenclatura:':'Sugestões:'}</span>
                 ${sugestoes.map(x=>`<button class="chip" style="font-size:12px;padding:4px 10px"
                   onclick="sugerirProduto('${esc(String(x.palavra).replace(/'/g,"\\'"))}')"
-                  title="aparece em ${x.campanhas} campanha(s)">${esc(x.palavra)}</button>`).join('')}</div>`:''}
+                  title="${x.doPadrao?'4º campo do nome, pela sua nomenclatura':'palavra repetida nas campanhas'} · ${x.campanhas} campanha(s)">${esc(x.palavra)}${x.gasto?` <span class="mini" style="opacity:.7">${fmtMoney0(x.gasto)}</span>`:''}</button>`).join('')}</div>`:''}
               <div style="margin-top:8px;max-height:160px;overflow:auto">
                 ${orfas.slice(0,15).map(o=>`<div style="display:flex;gap:8px;padding:2px 0;border-bottom:1px solid #00000010">
                   <span style="flex:1;word-break:break-word">${esc(o.nome)}</span>
