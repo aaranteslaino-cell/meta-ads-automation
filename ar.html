@@ -233,7 +233,22 @@ if(typeof S.nameContains !== 'string') S.nameContains = '';
 if(typeof S.produto !== 'string') S.produto = '';
 // Lista de produtos da operação. Cada um tem o nome que aparece no chip e o
 // texto que o identifica dentro do nome da campanha.
-if(!Array.isArray(S.produtos) || !S.produtos.length) S.produtos = [{nome:'CogniClear', match:'COGNICLEAR'}];
+const PRODUTOS_DE_FABRICA = [
+  {nome:'CogniClear', match:'COGNICLEAR'},
+  {nome:'Erevanton',  match:'EREVANTON'}
+];
+// VERSAO_PRODUTOS sobe quando um produto novo entra na lista de fábrica. Quem
+// já tinha lista salva recebe os novos UMA vez, sem perder o que configurou na
+// mão nem ganhar de volta o que apagou de propósito.
+const VERSAO_PRODUTOS = 2;
+if(!Array.isArray(S.produtos) || !S.produtos.length){
+  S.produtos = PRODUTOS_DE_FABRICA.slice();
+  S.versaoProdutos = VERSAO_PRODUTOS;
+} else if((S.versaoProdutos||1) < VERSAO_PRODUTOS){
+  const tem = m => S.produtos.some(p => String(p.match||'').toUpperCase() === String(m).toUpperCase());
+  PRODUTOS_DE_FABRICA.forEach(p=>{ if(!tem(p.match)) S.produtos.push({nome:p.nome, match:p.match}); });
+  S.versaoProdutos = VERSAO_PRODUTOS;
+}
 // VTurb: token do player (fica só neste navegador) e qual teste A/B está aberto
 if(typeof S.vtToken !== 'string') S.vtToken = '';
 // De onde sai a receita: 'auto' (real quando existir, pixel enquanto não),
@@ -400,6 +415,58 @@ function produtoDaCampanha(nome){
   const p=listaProdutos().find(x=>n.includes(norm(x.match)));
   return p ? p.nome : '';
 }
+/**
+ * Campanhas que gastaram no período e NÃO casaram com nenhum produto da lista.
+ *
+ * Sem isto, produto novo some da tela sem explicação: a trava de produto é
+ * silenciosa por natureza, e o Arthur subiu o Erevanton em 23/11 e passou a
+ * ver tela vazia sem nada dizendo por quê. Agora elas ficam listadas dentro de
+ * "produtos desta tela", com o gasto, para ele ver o que está escondido.
+ */
+function campanhasForaDosProdutos(){
+  return (S.data||[])
+    .filter(r => (r._spendBRL||r.spend||0) > 0 && !produtoDaCampanha(r.name))
+    .map(r => ({nome:r.name||'(sem nome)', gasto:(r._spendBRL!=null?r._spendBRL:(r.spend||0))}))
+    .sort((a,b)=>b.gasto-a.gasto);
+}
+
+/**
+ * Palavras candidatas a virar produto, tiradas das campanhas órfãs.
+ * Fica de fora o que claramente não é nome de produto: data, número, conta,
+ * tipo de lance, código de criativo e as palavras que já são produto.
+ */
+function palavrasCandidatas(orfas){
+  const fora = /^(cbo|abo|adv|asc|ca\d*|bm\d*|cc|es|us|br|teste|test|escala|scale|frio|quente|lal|novo|nova|vsl|lp|ad|ads|video|img|\d+)$/i;
+  const jaEProduto = listaProdutos().map(p=>norm(p.match));
+  // Palavra que também aparece em campanha JÁ classificada não distingue nada:
+  // é nome de BM, de conta ou de estrutura. Sem este corte, "PROXUS" era
+  // sugerido como produto por estar em todas as campanhas.
+  const nasClassificadas = new Set();
+  (S.data||[]).forEach(r=>{
+    if(!produtoDaCampanha(r.name)) return;
+    String(r.name).split(/[^A-Za-zÀ-ÿ0-9]+/).forEach(w=>{ if(w) nasClassificadas.add(w.toUpperCase()); });
+  });
+  const conta = {};
+  orfas.slice(0,60).forEach(o=>{
+    const vistas = new Set();
+    String(o.nome).split(/[^A-Za-zÀ-ÿ0-9]+/).forEach(w=>{
+      if(w.length<4 || fora.test(w)) return;
+      const k=w.toUpperCase();
+      if(jaEProduto.includes(norm(k)) || nasClassificadas.has(k) || vistas.has(k)) return;
+      vistas.add(k);
+      conta[k]=(conta[k]||0)+1;
+    });
+  });
+  return Object.entries(conta).sort((a,b)=>b[1]-a[1]).slice(0,6).map(([w,n])=>({palavra:w, campanhas:n}));
+}
+
+function sugerirProduto(p){
+  const cn=$('prod-nome'), cm=$('prod-match');
+  if(cn) cn.value = p.charAt(0)+p.slice(1).toLowerCase();
+  if(cm) cm.value = p;
+  if(cn) cn.focus();
+}
+
 /** Os produtos da lista com o gasto de cada um no período aberto. */
 function produtosDisponiveis(){
   const g={};
@@ -2116,7 +2183,12 @@ function renderControls(A){
             style="cursor:pointer;opacity:.55;font-size:12px">✕</span>`}
         </span>`).join('');
       const form=`<details style="width:100%;margin-top:8px">
-        <summary style="cursor:pointer;font-size:12px;color:#7b2ff7">⚙ produtos desta tela</summary>
+        <summary style="cursor:pointer;font-size:12px;color:#7b2ff7">⚙ produtos desta tela${(()=>{
+          // O contador fica no rótulo FECHADO de propósito: quem não sabe que
+          // uma campanha sumiu nunca abriria o painel para descobrir.
+          const n=campanhasForaDosProdutos().length;
+          return n?` <span style="color:#b08900;font-weight:700">· ${n} campanha(s) com gasto estão fora</span>`:'';
+        })()}</summary>
         <div class="mini" style="text-transform:none;margin-top:6px;line-height:1.7">
           Só entram nesta tela as campanhas cujo nome contém o texto de algum produto abaixo.
           É isso que mantém de fora as campanhas das suas outras operações, que usam os mesmos tokens.
@@ -2130,6 +2202,26 @@ function renderControls(A){
             <button class="btn btn-purple" onclick="addProduto()">+ Adicionar produto</button>
           </div>
           <div style="margin-top:6px">Hoje na tela: ${prods.map(p=>'<b>'+esc(p.nome||p.produto)+'</b> (casa com "'+esc(p.match)+'")').join(' · ')||'nenhum'}.</div>
+          ${(()=>{
+            const orfas=campanhasForaDosProdutos();
+            if(!orfas.length) return '<div style="margin-top:6px;color:#137333">Nenhuma campanha com gasto ficou de fora.</div>';
+            const sugestoes=palavrasCandidatas(orfas);
+            const gastoTotal=orfas.reduce((a,b)=>a+b.gasto,0);
+            return `<div style="margin-top:10px;padding:10px;background:#fff8e1;border-radius:6px">
+              <b>${orfas.length} campanha(s) gastaram ${fmtMoney0(gastoTotal)} e não entraram em nenhum produto.</b>
+              Elas estão invisíveis na tela. Se alguma for sua, acrescente o produto dela acima.
+              ${sugestoes.length?`<div class="row" style="gap:5px;margin-top:8px;flex-wrap:wrap">
+                <span class="mini" style="font-weight:700">Sugestões:</span>
+                ${sugestoes.map(x=>`<button class="chip" style="font-size:12px;padding:4px 10px"
+                  onclick="sugerirProduto('${esc(String(x.palavra).replace(/'/g,"\\'"))}')"
+                  title="aparece em ${x.campanhas} campanha(s)">${esc(x.palavra)}</button>`).join('')}</div>`:''}
+              <div style="margin-top:8px;max-height:160px;overflow:auto">
+                ${orfas.slice(0,15).map(o=>`<div style="display:flex;gap:8px;padding:2px 0;border-bottom:1px solid #00000010">
+                  <span style="flex:1;word-break:break-word">${esc(o.nome)}</span>
+                  <span style="flex:0 0 80px;text-align:right">${fmtMoney0(o.gasto)}</span></div>`).join('')}
+                ${orfas.length>15?`<div class="mini" style="margin-top:4px">e mais ${orfas.length-15}.</div>`:''}
+              </div></div>`;
+          })()}
         </div>
       </details>`;
       return `<div class="row nav-bar funil-bar" style="margin-bottom:12px;padding:8px 10px;border-radius:10px;flex-wrap:wrap">
