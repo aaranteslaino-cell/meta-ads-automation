@@ -1917,6 +1917,61 @@ function buildTab(){
  * (creative_id), então sai idêntico: mesma mídia, mesmo texto, mesmo catálogo.
  * Nasce pausado por padrão, para ele conferir antes de gastar.
  */
+/**
+ * Lê o criativo de um anúncio que já existe e mostra o JSON cru.
+ *
+ * Existe porque metade das pegadinhas do Meta não está na documentação: a
+ * forma de descobrir qual campo corresponde a uma opção do Gerenciador é
+ * fazer o anúncio à mão com a opção marcada e LER o que o Meta gravou.
+ * Foi assim que saiu o format_option single_video do "priorizar vídeo".
+ */
+async function lerCriativo(){
+  const id=(document.getElementById('ler-ad-id')||{}).value;
+  const adId=String(id||'').trim().replace(/\D/g,'');
+  if(!adId){ alert('Cole o ID do anúncio.'); return; }
+  S._lido='carregando'; render();
+  try{
+    const ad = await api('/'+adId,'GET',{fields:'id,name,creative{id}'});
+    const cid = ad && ad.creative && ad.creative.id;
+    if(!cid) throw new Error('esse anúncio não devolveu criativo');
+    const c = await api('/'+cid,'GET',{fields:
+      'id,name,object_story_spec,product_set_id,template_url_spec,url_tags,'+
+      'asset_feed_spec,degrees_of_freedom_spec,object_type,link_destination_display_url,'+
+      'applink_treatment,call_to_action_type,effective_object_story_id'});
+    S._lido={ anuncio:{id:ad.id, name:ad.name}, criativo:c };
+  }catch(e){ S._lido={erro:(e&&e.message)||String(e)}; }
+  render();
+}
+function copiarCriativo(){
+  try{
+    navigator.clipboard.writeText(JSON.stringify(S._lido,null,2));
+    alert('JSON copiado. Cole na conversa.');
+  }catch(e){ alert('Não consegui copiar: '+e.message); }
+}
+function buildLerCriativo(){
+  const L=S._lido;
+  const corpo = L==='carregando' ? '<div class="mini">lendo…</div>'
+    : (L && L.erro) ? `<div class="mini" style="color:#c5221f">${esc(L.erro)}</div>`
+    : L ? `<div class="row" style="gap:8px;margin:8px 0">
+            <button class="btn btn-sm" onclick="copiarCriativo()">📋 Copiar JSON</button>
+            <span class="mini">${esc(L.anuncio.name||'')}</span></div>
+          <pre style="background:#0b0b10;color:#d8d8e0;padding:10px;border-radius:8px;overflow:auto;max-height:340px;font-size:11.5px">${esc(JSON.stringify(L.criativo,null,2))}</pre>`
+    : '';
+  return `<div class="card">
+    <h2>🔍 Ler o criativo de um anúncio</h2>
+    <div class="mini" style="margin-bottom:10px">Serve para descobrir qual campo da API corresponde a uma opção do
+      Gerenciador: faça o anúncio à mão com a opção marcada, cole o ID aqui e compare com um sem ela.
+      <b>Só lê, não altera nada.</b></div>
+    <div class="row" style="gap:8px;align-items:flex-end">
+      <div style="flex:1 1 260px"><label>ID do anúncio</label>
+        <input id="ler-ad-id" placeholder="ex.: 120210000000000000"
+          onkeydown="if(event.key==='Enter'){event.preventDefault();lerCriativo()}"></div>
+      <button class="btn btn-primary" onclick="lerCriativo()">Ler</button>
+    </div>
+    ${corpo}
+  </div>`;
+}
+
 function buildDuplicar(){
   const d = S.dup || (S.dup = {campId:'',adsetId:'',adId:'',destCampId:'',destAdsetId:'',qtd:'1',status:'PAUSED',nome:''});
   const opt=(v,l,sel)=>`<option value="${esc(v)}" ${sel===v?'selected':''}>${esc(l)}</option>`;
@@ -1929,7 +1984,7 @@ function buildDuplicar(){
   if(!S.selectedAccount) return `<div class="card"><h2>Duplicar anúncio</h2>
     <div class="mini">Escolha uma conta de anúncios no topo primeiro.</div></div>`;
 
-  return `<div class="card">
+  return buildLerCriativo() + `<div class="card">
     <h2>Duplicar um anúncio</h2>
     <div class="mini" style="margin-bottom:12px">Copia um anúncio que já existe para o mesmo conjunto ou para outro.
       O anúncio novo usa o <b>mesmo criativo</b> do original, então fica idêntico.</div>
