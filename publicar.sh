@@ -28,6 +28,12 @@ ARQUIVOS=(
 )
 
 cd "$DESTINO"
+
+# Ha duas contas do GitHub nesta maquina. Sem fixar a certa, o push vai com a
+# que estiver ativa no momento e o GitHub recusa com 403 (visto em 07/12/2026,
+# quando a ativa era a da outra operacao).
+gh auth switch --hostname github.com --user aaranteslaino-cell >/dev/null 2>&1 || true
+
 # --autostash: o proprio script pode ter sido editado antes de rodar, e sem
 # isso o pull morre com "you have unstaged changes" e segue adiante sem
 # sincronizar, que e pior do que falhar.
