@@ -4117,9 +4117,16 @@ async function carregarFunil(){
         if(l.pitch>0) corpo.pitch_time=l.pitch;
         const st=await vturb('/sessions/stats', corpo);
         plays+=vtNum(st.total_started);
-        pitch+=vtNum(st.total_over_pitch);
         cliques+=vtNum(st.total_clicked);
         responderam++;
+        // O pitch vem da curva, não do total_over_pitch. Ver pitchDaCurva.
+        if(l.pitch>0){
+          try{
+            const c=await vturb('/times/user_engagement', {player_id:l.id,
+              video_duration:l.dur||1, start_date:ini, end_date:fim, timezone:'UTC'});
+            pitch += pitchDaCurva(c && c.grouped_timed, l.pitch).noPitch;
+          }catch(e){ console.warn('[funil] curva', l.id, e && e.message); }
+        }
       }catch(e){ console.warn('[funil] player', l.id, e && e.message); }
     }
     // pitch só vale quando ao menos um player tem o pitch configurado; com
@@ -4128,6 +4135,37 @@ async function carregarFunil(){
     S._funil={plays, pitch, cliques, responderam, temPitch, players:linhas.length};
   }catch(e){ S._funilErro=(e&&e.message)||String(e); }
   S._funilLoading=false; render();
+}
+
+/**
+ * Quantas pessoas chegaram no pitch, lido da CURVA DE RETENÇÃO.
+ *
+ * POR QUE NÃO USAR O total_over_pitch DA API (medido em 07/12/2026):
+ * esse contador NÃO respeita a janela de data. Uma janela de uma hora sem
+ * nenhum tráfego, com views=0 e plays=0, devolvia over_pitch=2. Em janela
+ * curta ele infla: "só hoje" dava 7 com 1 play no mesmo período. Em 7 dias
+ * ele coincide com a curva, o que esconde o defeito em janelas longas.
+ *
+ * A curva respeita: a mesma hora vazia devolve curva vazia.
+ *
+ * FORMATO: grouped_timed NÃO é "quantos ainda assistem no segundo X". É um
+ * histograma de ONDE CADA PESSOA PAROU. Então chegou no pitch é a SOMA de
+ * quem parou em um segundo >= pitch, não o máximo.
+ *
+ * E os dois endpoints escrevem o campo diferente: /times/user_engagement
+ * manda `total_users` e /times/user_engagement_by_traffic_origin manda
+ * `totalUsers`. Por isso a leitura aceita os dois.
+ */
+function pitchDaCurva(curva, segundoDoPitch){
+  const pts = curva || [];
+  const n = x => vtNum(x && (x.total_users !== undefined ? x.total_users : x.totalUsers));
+  let total = 0, noPitch = 0;
+  pts.forEach(x => {
+    const u = n(x);
+    total += u;
+    if(segundoDoPitch > 0 && (vtNum(x.timed) >= segundoDoPitch)) noPitch += u;
+  });
+  return { total, noPitch };
 }
 
 // ── Quais players medir ─────────────────────────────────────────────────────
@@ -4184,15 +4222,30 @@ async function carregarPitchPorAnuncio(){
         if(p.pitch>0) corpo.pitch_time=p.pitch;
         linhas=await vturb('/traffic_origin/stats', corpo);
       }catch(e){ continue; }
+      const idsDoPlayer=[];
       (linhas||[]).forEach(l=>{
         const id=String(l.grouped_field||'').trim();
         if(!id) return;
+        idsDoPlayer.push(id);
         if(!porAd[id]) porAd[id]={views:0, plays:0, pitch:0, cliques:0};
         porAd[id].views   += vtNum(l.total_viewed);
         porAd[id].plays   += vtNum(l.total_started);
-        porAd[id].pitch   += vtNum(l.total_over_pitch);
         porAd[id].cliques += vtNum(l.total_clicked);
+        // o pitch NÃO vem daqui: total_over_pitch ignora a data. Ver pitchDaCurva.
       });
+      if(p.pitch>0 && idsDoPlayer.length){
+        try{
+          const curvas=await vturb('/times/user_engagement_by_traffic_origin', {
+            player_id:p.id, query_key:'utm_content', values:idsDoPlayer,
+            start_date:ini, end_date:fim, timezone:'UTC' });
+          const arr=Array.isArray(curvas)?curvas:((curvas&&curvas.data)||[]);
+          arr.forEach(g=>{
+            const id=String(g.group_key||'').trim();
+            if(!id || !porAd[id]) return;
+            porAd[id].pitch += pitchDaCurva(g.group_values, p.pitch).noPitch;
+          });
+        }catch(e){ console.warn('[pitch por anúncio] curva', p.id, e && e.message); }
+      }
     }
     S._pitch={ porAd, players:players.length, semPitchConfigurado,
                temPitch: players.some(p=>p.pitch>0) };
