@@ -256,6 +256,8 @@ if(typeof S.vtToken !== 'string') S.vtToken = '';
 if(typeof S.fonteReceita !== 'string') S.fonteReceita = 'auto';
 S._vendas = null;
 S._funil = null; S._funilLoading = false; S._funilErro = null;
+S._pitch = null; S._pitchLoading = false; S._pitchErro = null;
+if(S.pitchLimite == null) S.pitchLimite = 15;
 if(typeof S.vslGrupo !== 'string') S.vslGrupo = '';
 S._vsl = null; S._vslLoading = false; S._vslErro = null;
 // Só existe um funil aqui. A checagem contra FUNNELS evita a tela em branco
@@ -331,7 +333,7 @@ S._pesquisa = null;       // painel da pesquisa de onboarding cruzada com compra
 S._pesquisaLoading = false;
 
 function loadState(){ try{ return JSON.parse(localStorage.getItem('mao_arnutra_state')); }catch(e){ return null; } }
-function saveState(){ try{ localStorage.setItem('mao_arnutra_state', JSON.stringify({...S, data:[], accounts:[], _rev:null, _comp:null, _exec:{}, _otim:null, _intraday:null, _funis:null, _topAds:null, _topPub:null, _crossover:null, _crossoverRate:null, _crossoverTipos:null, _crossoverCAC:null, _pesquisa:null, _sheet:null, _sheetLoading:false, _refData:null, _critAnalise:null, _refLoading:false, _revFunilLoading:false, _diag:null, _diagLoading:false, _gsSending:false, _directApi:null, _directLoading:false, _sessaoApi:null, _sessaoLoading:false, _rcApi:null, _rcLoading:false, _tfLeads:null, _tfLoading:false, _geralRev:null, _geralRevLoading:false, _resumo:null, _resumoLoading:null, _campCache:null, _contasBarradas:{}, _arqCache:null, _arqContas:null, _vendas:null, _funil:null, _funilLoading:false, _funilErro:null, _vsl:null, _vslLoading:false, _vslErro:null, refreshing:false})); }catch(e){} }
+function saveState(){ try{ localStorage.setItem('mao_arnutra_state', JSON.stringify({...S, data:[], accounts:[], _rev:null, _comp:null, _exec:{}, _otim:null, _intraday:null, _funis:null, _topAds:null, _topPub:null, _crossover:null, _crossoverRate:null, _crossoverTipos:null, _crossoverCAC:null, _pesquisa:null, _sheet:null, _sheetLoading:false, _refData:null, _critAnalise:null, _refLoading:false, _revFunilLoading:false, _diag:null, _diagLoading:false, _gsSending:false, _directApi:null, _directLoading:false, _sessaoApi:null, _sessaoLoading:false, _rcApi:null, _rcLoading:false, _tfLeads:null, _tfLoading:false, _geralRev:null, _geralRevLoading:false, _resumo:null, _resumoLoading:null, _campCache:null, _contasBarradas:{}, _arqCache:null, _arqContas:null, _vendas:null, _funil:null, _funilLoading:false, _funilErro:null, _pitch:null, _pitchLoading:false, _pitchErro:null, _vsl:null, _vslLoading:false, _vslErro:null, refreshing:false})); }catch(e){} }
 
 // Reaproveita tokens do monitor (mam_state) e da automação (maa_state)
 // A tela original puxava os tokens do monitor e da automação do IniciAmazon
@@ -524,7 +526,7 @@ function rotuloProduto(){
   return l.length===1 ? ('💊 '+l[0].nome) : '🌐 Todos os produtos';
 }
 function setProduto(p){
-  S.produto=p||''; S._funil=null;
+  S.produto=p||''; S._funil=null; S._pitch=null;
   // o comparativo e a curva do dia são do recorte anterior; recarregam sozinhos
   S.selCampaign=''; S._comp=null; S._intraday=null;
   saveState(); render();
@@ -4098,14 +4100,15 @@ async function carregarFunil(){
   if(S._funilLoading) return;
   S._funilLoading=true; S._funilErro=null; render();
   try{
-    // reaproveita a lista de players do teste de VSL; sem ela não há o que medir
-    if(!S._vsl) await carregarVSL();
-    const linhas=(S._vsl&&S._vsl.linhas)||[];
+    // ANTES: usava só os players do teste A/B. Em 07/12 o Arthur subiu uma VSL
+    // nova fora do teste e os degraus da VSL ficaram vazios, como se o VTurb
+    // não tivesse respondido. Agora vale todo player com audiência na janela.
     const w=sheetWindow();
     // A janela da tela é horário de Brasília. O VTurb responde em UTC, e
     // perguntar com o fuso errado corta horas de dado em silêncio.
     const ini=vtUTC(new Date(w.since+'T00:00:00-03:00'));
     const fim=vtUTC(new Date(addDaysStr(w.until,1)+'T00:00:00-03:00'));
+    const linhas=await playersComTrafego(ini, fim);
     let plays=0, pitch=0, cliques=0, responderam=0;
     for(const l of linhas){
       try{
@@ -4125,6 +4128,163 @@ async function carregarFunil(){
     S._funil={plays, pitch, cliques, responderam, temPitch, players:linhas.length};
   }catch(e){ S._funilErro=(e&&e.message)||String(e); }
   S._funilLoading=false; render();
+}
+
+// ── Quais players medir ─────────────────────────────────────────────────────
+//
+// Antes o funil usava só os players do TESTE A/B. Deu problema em 07/12: o
+// Arthur subiu uma VSL nova que não estava no teste, e os degraus da VSL
+// ficaram vazios como se o VTurb não tivesse respondido. Agora a regra é
+// simples e não depende de configuração: vale todo player que teve audiência
+// na janela escolhida.
+async function playersComTrafego(ini, fim){
+  const lista = await vturb('/players/list', {});
+  const out = [];
+  for(const p of (lista||[])){
+    try{
+      const st = await vturb('/sessions/stats', {
+        player_id: p.id, start_date: ini, end_date: fim,
+        video_duration: p.duration || 1, timezone: 'UTC'
+      });
+      if(vtNum(st.total_viewed) > 0 || vtNum(st.total_started) > 0){
+        out.push({id:p.id, nome:p.name, dur:p.duration||0, pitch:p.pitch_time||0,
+                  views:vtNum(st.total_viewed), plays:vtNum(st.total_started)});
+      }
+    }catch(e){ /* player que não responde não entra */ }
+  }
+  return out;
+}
+
+// ── Quem chega no pitch, por anúncio ────────────────────────────────────────
+//
+// O VTurb agrupa a audiência por UTM, e o utm_content das campanhas carrega o
+// ID DO ANÚNCIO. Então dá para perguntar, por anúncio: quantos viram, quantos
+// deram play e quantos chegaram no pitch. Cruzando com o gasto do Meta sai o
+// custo por pessoa que chegou no pitch, que é a métrica que separa criativo
+// que traz curioso de criativo que traz comprador.
+function setPitchLimite(v){ S.pitchLimite=parseInt(v)||0; saveState(); render(); }
+function recarregarPitch(){ S._pitch=null; S._pitchErro=null; carregarPitchPorAnuncio(); }
+
+async function carregarPitchPorAnuncio(){
+  if(S._pitchLoading) return;
+  S._pitchLoading=true; S._pitchErro=null; render();
+  try{
+    const w=sheetWindow();
+    const ini=vtUTC(new Date(w.since+'T00:00:00-03:00'));
+    const fim=vtUTC(new Date(addDaysStr(w.until,1)+'T00:00:00-03:00'));
+    const players=await playersComTrafego(ini, fim);
+    const porAd={};
+    let semPitchConfigurado=0;
+    for(const p of players){
+      if(!(p.pitch>0)) semPitchConfigurado++;
+      let linhas=[];
+      try{
+        const corpo={ player_id:p.id, start_date:ini, end_date:fim,
+          query_key:'utm_content', video_duration:p.dur||1, timezone:'UTC' };
+        if(p.pitch>0) corpo.pitch_time=p.pitch;
+        linhas=await vturb('/traffic_origin/stats', corpo);
+      }catch(e){ continue; }
+      (linhas||[]).forEach(l=>{
+        const id=String(l.grouped_field||'').trim();
+        if(!id) return;
+        if(!porAd[id]) porAd[id]={views:0, plays:0, pitch:0, cliques:0};
+        porAd[id].views   += vtNum(l.total_viewed);
+        porAd[id].plays   += vtNum(l.total_started);
+        porAd[id].pitch   += vtNum(l.total_over_pitch);
+        porAd[id].cliques += vtNum(l.total_clicked);
+      });
+    }
+    S._pitch={ porAd, players:players.length, semPitchConfigurado,
+               temPitch: players.some(p=>p.pitch>0) };
+  }catch(e){ S._pitchErro=(e&&e.message)||String(e); }
+  S._pitchLoading=false; render();
+}
+
+function renderPitchPorAnuncio(A){
+  const cab=`<h2>🎯 Quem chega no pitch, por anúncio
+    <span class="mini" style="text-transform:none">VTurb cruzado com o gasto do Meta · ${A.days} dia(s)</span>
+    <button class="btn btn-gray btn-sm" style="float:right;padding:4px 10px" onclick="recarregarPitch()">↻ Atualizar</button></h2>`;
+
+  if(S._pitchLoading) return `<div class="card">${cab}<div class="empty"><span class="loading"></span> Perguntando ao VTurb, anúncio por anúncio…</div></div>`;
+  if(S._pitchErro) return `<div class="card">${cab}<div class="warn-box">Não consegui ler: <b>${esc(S._pitchErro)}</b></div></div>`;
+  if(S._pitch==null){ setTimeout(carregarPitchPorAnuncio,0);
+    return `<div class="card">${cab}<div class="empty"><span class="loading"></span> Carregando…</div></div>`; }
+
+  const P=S._pitch, ids=Object.keys(P.porAd||{});
+  if(!ids.length) return `<div class="card">${cab}<div class="empty">
+    O VTurb não devolveu audiência por anúncio neste período.
+    ${P.players?`Foram consultados ${P.players} player(s) com tráfego.`:'Nenhum player teve tráfego na janela.'}
+    </div></div>`;
+
+  // gasto e nome vêm do Meta, do mesmo carregamento que a tela de criativos usa
+  const usd=arUsd();
+  const metaPorAd={};
+  (S._topAds||[]).forEach(a=>{
+    const brl=((a._currency||'USD')==='USD')?(a.spend||0)*usd:(a.spend||0);
+    metaPorAd[String(a.id)]={nome:a.name, campanha:a.campaign_name, gasto:brl};
+  });
+  const temMeta=!!(S._topAds||[]).length;
+
+  const linhas=ids.map(id=>{
+    const v=P.porAd[id], m=metaPorAd[id]||{};
+    return { id, ...v, nome:m.nome||null, campanha:m.campanha||null, gasto:m.gasto||0,
+      taxaPlay: v.views? v.plays/v.views*100 : null,
+      taxaPitch: v.plays? v.pitch/v.plays*100 : null,
+      custoPitch: (m.gasto && v.pitch) ? m.gasto/v.pitch : null };
+  }).sort((a,b)=> b.pitch-a.pitch || b.plays-a.plays);
+
+  const totPitch=linhas.reduce((s,l)=>s+l.pitch,0);
+  const lim=S.pitchLimite||15;
+  const mostrar=linhas.slice(0,lim);
+
+  const aviso = !P.temPitch
+    ? `<div class="warn-box" style="margin-bottom:10px">Nenhum dos ${P.players} player(s) tem o <b>pitch configurado</b> no VTurb.
+        Sem isso a coluna do pitch não vale: o VTurb responde que todos passaram, porque o pitch fica no segundo zero.</div>`
+    : (P.semPitchConfigurado ? `<div class="mini" style="margin-bottom:8px;color:#b08900">
+        ${P.semPitchConfigurado} de ${P.players} player(s) estão sem o pitch configurado. O que vier deles não entra na conta do pitch.</div>` : '');
+
+  const semMeta = !temMeta ? `<div class="mini" style="margin-bottom:8px">
+      Para ver <b>nome do anúncio</b> e <b>custo por pitch</b>, carregue os anúncios:
+      <button class="btn btn-gray btn-sm" onclick="loadTopAds()">Carregar anúncios do Meta</button></div>` : '';
+
+  return `<div class="card">${cab}
+    <div class="mini" style="text-transform:none;margin-bottom:10px;color:#888">
+      O VTurb agrupa a audiência pela UTM, e o <b>utm_content</b> das suas campanhas carrega o <b>ID do anúncio</b>.
+      É assim que dá para saber de qual criativo vem quem assiste até a oferta.
+      <b>Custo por pitch</b> é o gasto do anúncio dividido por quantas pessoas ele levou até lá: é o número que separa
+      criativo que traz curioso de criativo que traz comprador.</div>
+    ${aviso}${semMeta}
+    <div style="overflow-x:auto"><table style="font-size:13px"><thead><tr>
+      <th style="text-align:left">Anúncio</th>
+      <th class="num">Views</th><th class="num">Plays</th><th class="num">Play rate</th>
+      <th class="num">Chegou no pitch</th><th class="num">Taxa de pitch</th>
+      <th class="num">Gasto</th><th class="num">Custo por pitch</th>
+    </tr></thead><tbody>
+    ${mostrar.map(l=>`<tr>
+      <td style="text-align:left;max-width:320px;white-space:normal;word-break:break-word;line-height:1.35">
+        ${l.nome?esc(l.nome):`<span class="mini">anúncio ${esc(l.id)}</span>`}
+        ${l.campanha?`<div class="mini" style="text-transform:none;opacity:.6">${esc(l.campanha)}</div>`:''}</td>
+      <td class="num">${fmtNum(l.views)}</td>
+      <td class="num">${fmtNum(l.plays)}</td>
+      <td class="num">${l.taxaPlay!=null?l.taxaPlay.toFixed(0)+'%':'—'}</td>
+      <td class="num"><b style="color:${l.pitch>0?'#137333':'#888'}">${fmtNum(l.pitch)}</b></td>
+      <td class="num">${l.taxaPitch!=null?(l.taxaPitch>=10?l.taxaPitch.toFixed(0):l.taxaPitch.toFixed(1))+'%':'—'}</td>
+      <td class="num">${l.gasto?fmtMoney0(l.gasto):'—'}</td>
+      <td class="num" style="font-weight:700">${l.custoPitch!=null?fmtMoney0(l.custoPitch):'—'}</td>
+    </tr>`).join('')}
+    </tbody><tfoot><tr style="border-top:2px solid #7b2ff7;font-weight:700">
+      <td>TOTAL (${linhas.length} anúncio(s))</td>
+      <td class="num">${fmtNum(linhas.reduce((s,l)=>s+l.views,0))}</td>
+      <td class="num">${fmtNum(linhas.reduce((s,l)=>s+l.plays,0))}</td>
+      <td class="num"></td>
+      <td class="num">${fmtNum(totPitch)}</td>
+      <td class="num"></td>
+      <td class="num">${fmtMoney0(linhas.reduce((s,l)=>s+l.gasto,0))}</td>
+      <td class="num"></td>
+    </tr></tfoot></table></div>
+    ${linhas.length>lim?`<div class="mini" style="margin-top:6px">Mostrando ${lim} de ${linhas.length}.
+      <a href="#" onclick="setPitchLimite(${linhas.length});return false">ver todos</a></div>`:''}
+  </div>`;
 }
 
 function renderFunilCompleto(A){
@@ -4283,7 +4443,7 @@ function renderDashboard(A){
   // mostrar sem histórico de otimização, e as ações recomendadas liam o nome da
   // campanha no padrão do IniciAmazon, então sugeriam bobagem nesta operação.
   // As funções continuam no arquivo, é só devolver na linha abaixo para voltar.
-  return avisoPausadas+renderFunilCompleto(A)+renderKPIs(A)+renderAlvos(A)+renderGoodBad(A)+renderVSL(A)+renderComparativoCard(A)+renderContas(A)+renderDimensions(A)+perpDetailCard()+renderTable(A);
+  return avisoPausadas+renderFunilCompleto(A)+renderPitchPorAnuncio(A)+renderKPIs(A)+renderAlvos(A)+renderGoodBad(A)+renderVSL(A)+renderComparativoCard(A)+renderContas(A)+renderDimensions(A)+perpDetailCard()+renderTable(A);
 }
 
 // ── Relatório na planilha (Apps Script Web App) ─────────────────────────────
@@ -6163,7 +6323,7 @@ function renderAcompanhamento(A){
 }
 
 // ── Ações de UI ─────────────────────────────────────────────────────────────
-function setPeriod(p){ S.period=p; S._funil=null; S._directApi=null; S._sessaoApi=null; S._rcApi=null; S._intraday=null; S._funis=null; S._topAds=null; S._topPub=null; S._crossover=null; S._crossoverRate=null; S._crossoverTipos=null; S._crossoverCAC=null; S._pesquisa=null; saveState();
+function setPeriod(p){ S.period=p; S._funil=null; S._pitch=null; S._directApi=null; S._sessaoApi=null; S._rcApi=null; S._intraday=null; S._funis=null; S._topAds=null; S._topPub=null; S._crossover=null; S._crossoverRate=null; S._crossoverTipos=null; S._crossoverCAC=null; S._pesquisa=null; saveState();
   // A Visão Geral usa S.data para o gasto do Perpétuo, então precisa rebuscar
   // sempre. Sem isto, quem viesse de Sessão ou Direct veria o Perpétuo com o
   // gasto do período anterior enquanto o resto da tela já mostrava o novo.
