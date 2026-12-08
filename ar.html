@@ -260,6 +260,13 @@ S._pitch = null; S._pitchLoading = false; S._pitchErro = null;
 if(S.pitchLimite == null) S.pitchLimite = 15;
 if(typeof S.vslGrupo !== 'string') S.vslGrupo = '';
 S._vsl = null; S._vslLoading = false; S._vslErro = null;
+// _topAdsLoading era o único "está carregando" que o saveState deixava passar
+// para o localStorage. Quando a aba era fechada ou recarregada no meio da
+// varredura, ele voltava gravado como true: o fetchTopAds caía na primeira
+// linha ("se já está carregando, não faz nada") e a faixa amarela ficava
+// eternamente dizendo que estava buscando, sem nunca buscar. Zerar aqui faz
+// o navegador que já está com o estado envenenado se curar sozinho.
+S._topAdsLoading = false; S._topAdsProg = null;
 // Só existe um funil aqui. A checagem contra FUNNELS evita a tela em branco
 // caso sobre no navegador um funil de uma versão anterior deste arquivo.
 if(!S.funnel || !FUNNELS.some(f=>f.key===S.funnel)) S.funnel='ARNUTRA';
@@ -333,7 +340,7 @@ S._pesquisa = null;       // painel da pesquisa de onboarding cruzada com compra
 S._pesquisaLoading = false;
 
 function loadState(){ try{ return JSON.parse(localStorage.getItem('mao_arnutra_state')); }catch(e){ return null; } }
-function saveState(){ try{ localStorage.setItem('mao_arnutra_state', JSON.stringify({...S, data:[], accounts:[], _rev:null, _comp:null, _exec:{}, _otim:null, _intraday:null, _funis:null, _topAds:null, _topPub:null, _crossover:null, _crossoverRate:null, _crossoverTipos:null, _crossoverCAC:null, _pesquisa:null, _sheet:null, _sheetLoading:false, _refData:null, _critAnalise:null, _refLoading:false, _revFunilLoading:false, _diag:null, _diagLoading:false, _gsSending:false, _directApi:null, _directLoading:false, _sessaoApi:null, _sessaoLoading:false, _rcApi:null, _rcLoading:false, _tfLeads:null, _tfLoading:false, _geralRev:null, _geralRevLoading:false, _resumo:null, _resumoLoading:null, _campCache:null, _contasBarradas:{}, _arqCache:null, _arqContas:null, _vendas:null, _funil:null, _funilLoading:false, _funilErro:null, _pitch:null, _pitchLoading:false, _pitchErro:null, _vsl:null, _vslLoading:false, _vslErro:null, refreshing:false})); }catch(e){} }
+function saveState(){ try{ localStorage.setItem('mao_arnutra_state', JSON.stringify({...S, data:[], accounts:[], _rev:null, _comp:null, _exec:{}, _otim:null, _intraday:null, _funis:null, _topAds:null, _topPub:null, _crossover:null, _crossoverRate:null, _crossoverTipos:null, _crossoverCAC:null, _pesquisa:null, _sheet:null, _sheetLoading:false, _refData:null, _critAnalise:null, _refLoading:false, _revFunilLoading:false, _diag:null, _diagLoading:false, _gsSending:false, _directApi:null, _directLoading:false, _sessaoApi:null, _sessaoLoading:false, _rcApi:null, _rcLoading:false, _tfLeads:null, _tfLoading:false, _geralRev:null, _geralRevLoading:false, _resumo:null, _resumoLoading:null, _campCache:null, _contasBarradas:{}, _arqCache:null, _arqContas:null, _vendas:null, _funil:null, _funilLoading:false, _funilErro:null, _pitch:null, _pitchLoading:false, _pitchErro:null, _vsl:null, _vslLoading:false, _vslErro:null, _topAdsLoading:false, _topAdsProg:null, refreshing:false})); }catch(e){} }
 
 // Reaproveita tokens do monitor (mam_state) e da automação (maa_state)
 // A tela original puxava os tokens do monitor e da automação do IniciAmazon
@@ -1214,7 +1221,11 @@ function _progTopAds(i, n, nome){
   if(el) el.textContent = n ? ` ${i} de ${n} conta(s)` + (nome?' · '+nome:'') : '';
 }
 async function fetchTopAds(){
-  if(S._topAdsLoading) return; S._topAdsLoading=true; render();
+  // Trava com hora: se a varredura anterior morreu no meio (token revogado,
+  // aba em segundo plano, rede caindo), a flag não pode prender a próxima
+  // para sempre. Passados 3 minutos, assume que morreu e vai de novo.
+  if(S._topAdsLoading && S._topAdsInicio && (Date.now()-S._topAdsInicio)<180000) return;
+  S._topAdsLoading=true; S._topAdsInicio=Date.now(); render();
   try{
     // Varrer as 26 contas do token para achar anúncios de um produto que roda
     // em 2 delas é o que fazia este carregamento demorar (há 800ms de espera
@@ -1267,7 +1278,7 @@ async function fetchTopAds(){
     S._topAds=allAds;
     S._topAdsMeta={ok:okCount, err:errCount, errNames, total:allAds.length};
   }catch(e){ S._topAds=[]; S._topAdsMeta={ok:0,err:0,errNames:[],total:0}; }
-  S._topAdsLoading=false; render();
+  S._topAdsLoading=false; S._topAdsInicio=null; S._topAdsProg=null; render();
 }
 function reloadTopAds(){ S._topAds=null; S._refData=null; loadTopAds(); }
 function setTopAdsSort(v){ S.topAdsSort=v||'roas'; saveState(); render(); }
