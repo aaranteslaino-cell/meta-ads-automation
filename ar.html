@@ -54,9 +54,47 @@ tr.total{background:#f3eefe;font-weight:700}
 .tab-compacta .mini{font-size:10px}
 /* Se mesmo assim a janela for estreita e precisar arrastar, a coluna do
    anúncio fica presa: arrastar sem saber de quem é a linha não serve. */
+/* Linhas de apoio dentro da célula de nome (campanha e ID). Antes a cor saía
+   de opacity no style inline, o que no modo noite deixava texto cinza sobre
+   fundo quase preto: ilegível. Agora cada tema escolhe a própria cor. */
+.sublin{text-transform:none;color:#8a8a96;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sublin-id{text-transform:none;color:#a8a8b4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+body.dark .sublin{color:#9fa0b0}
+body.dark .sublin-id{color:#7c7d8c}
+.selo{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.3px;padding:1px 6px;border-radius:9px;white-space:nowrap}
+.selo-on{background:#e4f5ea;color:#137333}
+.selo-off{background:#ececed;color:#70707c}
+.selo-duv{background:#fdf0d5;color:#8a6212}
+body.dark .selo-on{background:#17301f;color:#5fd88a}
+body.dark .selo-off{background:#2a2a34;color:#9a9aa6}
+body.dark .selo-duv{background:#3a2e12;color:#e0a94a}
 .tab-compacta tbody td:first-child,.tab-compacta tfoot td:first-child{position:sticky;left:0;z-index:2;background:#fff;box-shadow:1px 0 0 #eee}
+/* No Detalhamento a primeira coluna é a caixinha de seleção, então quem
+   precisa ficar visível ao rolar é a segunda, a do nome. */
+.tab-compacta.com-chk tbody td:nth-child(2),.tab-compacta.com-chk tfoot td:nth-child(2){position:sticky;left:28px;z-index:2;background:#fff;box-shadow:1px 0 0 #eee}
+.tab-compacta.com-chk thead th:nth-child(2){position:sticky;left:28px;top:0;z-index:4;background:#f7f8fa;box-shadow:1px 0 0 #eee}
+body.dark .tab-compacta.com-chk tbody td:nth-child(2){background:#1b1b23;box-shadow:1px 0 0 #2c2c38}
+body.dark .tab-compacta.com-chk tfoot td:nth-child(2){background:#2a2340;box-shadow:1px 0 0 #2c2c38}
+body.dark .tab-compacta.com-chk thead th:nth-child(2){background:#20202a;box-shadow:1px 0 0 #2c2c38}
+.tab-compacta.com-chk tfoot td:nth-child(2){background:#f3eefe}
+body.dark .linha-sel td:nth-child(2){background:#2a2340}
 .tab-compacta tfoot td:first-child{background:#f3eefe}
 .tab-compacta thead th:first-child{position:sticky;left:0;top:0;z-index:4;background:#f7f8fa;box-shadow:1px 0 0 #eee}
+/* A coluna congelada carrega um fundo próprio para tapar o que passa por
+   baixo dela. No modo noite esse fundo era branco e virava uma faixa clara
+   atravessando a tabela inteira. */
+body.dark .tab-compacta tbody td:first-child{background:#1b1b23;box-shadow:1px 0 0 #2c2c38}
+body.dark .tab-compacta tfoot td:first-child{background:#2a2340;box-shadow:1px 0 0 #2c2c38}
+body.dark .tab-compacta thead th:first-child{background:#20202a;box-shadow:1px 0 0 #2c2c38}
+/* As divisórias entre os blocos de métrica e os fundos de linha filha e de
+   linha marcada também eram claros demais para fundo escuro. */
+body.dark .tab-compacta td[style*="border-left"],body.dark .tab-compacta th[style*="border-left"]{border-left-color:#3a3350 !important}
+.linha-filha{background:#fbfaff}
+body.dark .linha-filha{background:#20202b}
+body.dark .linha-filha td:first-child{background:#20202b}
+.linha-sel{background:#f3eefe}
+body.dark .linha-sel{background:#2a2340}
+body.dark .linha-sel td:first-child{background:#2a2340}
 .info-box{background:#e7f0fd;border-radius:8px;padding:10px 14px;font-size:13px;color:#1877f2}
 .warn-box{background:#fef3e2;border-radius:8px;padding:10px 14px;font-size:13px;color:#c47a00}
 .err-box{background:#fce8e6;border-radius:8px;padding:10px 14px;font-size:13px;color:#c5221f}
@@ -295,6 +333,7 @@ S._topAdsLoading = false; S._topAdsProg = null;
 S._pitchMeta = null; S._pitchMetaLoading = false; S._pitchMetaErro = null;
 S._pitchMetaProg = null; S._pitchMetaInicio = null; S._pitchMetaFalta = null; S._pitchMetaTotal = 0;
 S._pitchMetaErros = null;
+S._pitchStatus = null;
 // Só existe um funil aqui. A checagem contra FUNNELS evita a tela em branco
 // caso sobre no navegador um funil de uma versão anterior deste arquivo.
 if(!S.funnel || !FUNNELS.some(f=>f.key===S.funnel)) S.funnel='ARNUTRA';
@@ -368,7 +407,7 @@ S._pesquisa = null;       // painel da pesquisa de onboarding cruzada com compra
 S._pesquisaLoading = false;
 
 function loadState(){ try{ return JSON.parse(localStorage.getItem('mao_arnutra_state')); }catch(e){ return null; } }
-function saveState(){ try{ localStorage.setItem('mao_arnutra_state', JSON.stringify({...S, data:[], accounts:[], _rev:null, _comp:null, _exec:{}, _otim:null, _intraday:null, _funis:null, _topAds:null, _topPub:null, _crossover:null, _crossoverRate:null, _crossoverTipos:null, _crossoverCAC:null, _pesquisa:null, _sheet:null, _sheetLoading:false, _refData:null, _critAnalise:null, _refLoading:false, _revFunilLoading:false, _diag:null, _diagLoading:false, _gsSending:false, _directApi:null, _directLoading:false, _sessaoApi:null, _sessaoLoading:false, _rcApi:null, _rcLoading:false, _tfLeads:null, _tfLoading:false, _geralRev:null, _geralRevLoading:false, _resumo:null, _resumoLoading:null, _campCache:null, _contasBarradas:{}, _arqCache:null, _arqContas:null, _vendas:null, _funil:null, _funilLoading:false, _funilErro:null, _pitch:null, _pitchLoading:false, _pitchErro:null, _vsl:null, _vslLoading:false, _vslErro:null, _topAdsLoading:false, _topAdsProg:null, _pitchMeta:null, _pitchMetaLoading:false, _pitchMetaErro:null, _pitchMetaProg:null, _pitchMetaInicio:null, _pitchMetaFalta:null, _pitchMetaTotal:0, _pitchMetaErros:null, refreshing:false})); }catch(e){} }
+function saveState(){ try{ localStorage.setItem('mao_arnutra_state', JSON.stringify({...S, data:[], accounts:[], _rev:null, _comp:null, _exec:{}, _otim:null, _intraday:null, _funis:null, _topAds:null, _topPub:null, _crossover:null, _crossoverRate:null, _crossoverTipos:null, _crossoverCAC:null, _pesquisa:null, _sheet:null, _sheetLoading:false, _refData:null, _critAnalise:null, _refLoading:false, _revFunilLoading:false, _diag:null, _diagLoading:false, _gsSending:false, _directApi:null, _directLoading:false, _sessaoApi:null, _sessaoLoading:false, _rcApi:null, _rcLoading:false, _tfLeads:null, _tfLoading:false, _geralRev:null, _geralRevLoading:false, _resumo:null, _resumoLoading:null, _campCache:null, _contasBarradas:{}, _arqCache:null, _arqContas:null, _vendas:null, _funil:null, _funilLoading:false, _funilErro:null, _pitch:null, _pitchLoading:false, _pitchErro:null, _vsl:null, _vslLoading:false, _vslErro:null, _topAdsLoading:false, _topAdsProg:null, _pitchMeta:null, _pitchMetaLoading:false, _pitchMetaErro:null, _pitchMetaProg:null, _pitchMetaInicio:null, _pitchMetaFalta:null, _pitchMetaTotal:0, _pitchMetaErros:null, _pitchStatus:null, refreshing:false})); }catch(e){} }
 
 // Reaproveita tokens do monitor (mam_state) e da automação (maa_state)
 // A tela original puxava os tokens do monitor e da automação do IniciAmazon
@@ -1368,6 +1407,28 @@ function _contaDoInsight(r){
   return (S.accounts||[]).find(a=>String(a.id)==='act_'+id || String(a.id)===id) || null;
 }
 
+// Uma chamada devolve o estado de até 50 anúncios, com o conjunto e a campanha
+// deles junto. É o que permite dizer "pausado" nas três abas do Detalhamento
+// sem varrer conta nenhuma. O endpoint de insights não traz effective_status.
+async function _statusDosAds(ids, tok){
+  const out={ad:{}, adset:{}, camp:{}};
+  for(let i=0;i<ids.length;i+=50){
+    const lote=ids.slice(i,i+50);
+    const url=GQL+'/?ids='+encodeURIComponent(lote.join(','))+
+      '&fields='+encodeURIComponent('id,effective_status,adset{id,effective_status},campaign{id,effective_status}')+
+      '&access_token='+encodeURIComponent(tok);
+    let j; try{ j=await _fetchJsonPrazo(url, 45000); }catch(e){ continue; }
+    if(!j || j.error) continue;
+    Object.keys(j).forEach(id=>{
+      const o=j[id]; if(!o || typeof o!=='object') return;
+      if(o.effective_status) out.ad[String(id)]=o.effective_status;
+      if(o.adset && o.adset.id) out.adset[String(o.adset.id)]=o.adset.effective_status||'';
+      if(o.campaign && o.campaign.id) out.camp[String(o.campaign.id)]=o.campaign.effective_status||'';
+    });
+  }
+  return out;
+}
+
 function _mapeiaAnuncio(r){
   const vv=(f)=>{const a=r[f];return (a&&a.length)?(parseFloat(a[0].value)||0):0;};
   return {
@@ -1429,6 +1490,22 @@ async function carregarMetaDosAds(){
     S._pitchMeta=mapa;
     S._pitchMetaFalta=faltam;
     S._pitchMetaTotal=ids.length;
+
+    // Estado de cada anúncio, conjunto e campanha alcançados.
+    const alcancados=Object.keys(mapa);
+    if(alcancados.length){
+      prog('lendo o estado de '+alcancados.length+' anúncio(s)');
+      const st={ad:{}, adset:{}, camp:{}};
+      for(const tk of toks){
+        const faltamSt=alcancados.filter(id=>!st.ad[id]);
+        if(!faltamSt.length) break;
+        const parcial=await _statusDosAds(faltamSt, tk.token);
+        Object.assign(st.ad, parcial.ad);
+        Object.assign(st.adset, parcial.adset);
+        Object.assign(st.camp, parcial.camp);
+      }
+      S._pitchStatus=st;
+    }
 
     // A receita por anúncio sai do MESMO payload (actions e action_values já
     // vieram), então a coluna Compras preenche junto, sem chamada a mais.
@@ -2337,7 +2414,11 @@ function analyze(){
   cmp(byOferta,'oferta/criativo');
   if(frag.length){ const g=frag[0]; actions.push(`<b>Desfragmentar:</b> há grupos com muitas campanhas quase idênticas competindo entre si (ex: "${esc(g.key)}" com ${g.n} campanhas, ${fmtMoney0(g.spend)}). CBO rende mais com menos campanhas e mais orçamento por campanha.`); }
 
-  return {rows, soPausadas, T, blendedCPA, cpaAlvo, roasAlvo, minSpend, days, good, bad, watch, gastoRuim, byConta, byLance, byOferta, byAccount, frag, actions, off, funnelTotal, foraAlvo, pausadasCount, pausadasGasto};
+  // rowsAll é o universo com gasto no período, pausadas incluídas. Ele existia
+  // aqui dentro mas não saía da função: quem pedia A.rowsAll recebia undefined
+  // e caía no atalho A.rows, que só tem as ativas. Era por isso que campanha
+  // pausada sumia do Detalhamento no instante em que era desativada.
+  return {rows, rowsAll, soPausadas, T, blendedCPA, cpaAlvo, roasAlvo, minSpend, days, good, bad, watch, gastoRuim, byConta, byLance, byOferta, byAccount, frag, actions, off, funnelTotal, foraAlvo, pausadasCount, pausadasGasto};
 }
 
 // ── Render ──────────────────────────────────────────────────────────────────
@@ -4873,7 +4954,7 @@ function renderPitchPorAnuncio(A){
       ${cab2('compras','Compras')}${cab2('cpa','Custo/compra')}
     </tr></thead><tbody>
     ${(()=>{
-      const marco=(n,pct)=>`<td class="num">${fmtNum(n)}${pct!=null?`<div class="mini" style="text-transform:none;opacity:.6">${pct>=10?pct.toFixed(0):pct.toFixed(1)}%</div>`:''}</td>`;
+      const marco=(n,pct)=>`<td class="num">${fmtNum(n)}${pct!=null?`<div class="mini sublin" style="text-align:right">${pct>=10?pct.toFixed(0):pct.toFixed(1)}%</div>`:''}</td>`;
 
       // Uma função só desenha a linha do grupo e a linha de cada subida: se
       // fossem duas, bastava mexer numa coluna para elas desencontrarem.
@@ -4881,11 +4962,11 @@ function renderPitchPorAnuncio(A){
       const grupo = !filho && l.ids && l.ids.length>1;
       const aberto = grupo && S.pitchAberto && S.pitchAberto[l.id];
       const ids = filho ? [l.id] : (l.ids||[l.id]);
-      return `<tr style="${filho?'background:#fbfaff':''}">
+      return `<tr class="${filho?'linha-filha':''}">
       <td style="text-align:left;line-height:1.4;max-width:300px;${filho?'padding-left:26px':''}">
         <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(l.nome||('anúncio '+l.id))}">${grupo?`<span onclick="togglePitchGrupo('${esc(l.id)}')" title="${aberto?'Fechar':'Ver cada subida separada'}" style="cursor:pointer;user-select:none;color:#7b2ff7;font-weight:700;display:inline-block;width:14px">${aberto?'▾':'▸'}</span>`:(filho?'<span style="opacity:.35">↳ </span>':'')}${l.nome?esc(l.nome):`<span class="mini">(nome não veio do Meta)</span>`}</div>
-        ${l.campanha?`<div class="mini" style="text-transform:none;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(l.campanha)}">${grupo?`<b style="color:#7b2ff7">${l.ids.length} subidas</b> · `:''}${esc(l.campanha)}</div>`:''}
-        <div class="mini" style="text-transform:none;opacity:.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums" title="${esc(ids.join('  '))}"><span style="user-select:none">ID </span>${ids.map(x=>`<span style="user-select:all" title="Clique para selecionar só o número">${esc(x)}</span>`).join('<span style="user-select:none"> · </span>')}</div></td>
+        ${l.campanha?`<div class="mini sublin" title="${esc(l.campanha)}">${grupo?`<b style="color:#7b2ff7">${l.ids.length} subidas</b> · `:''}${esc(l.campanha)}</div>`:''}
+        <div class="mini sublin-id" title="${esc(ids.join('  '))}"><span style="user-select:none">ID </span>${ids.map(x=>`<span style="user-select:all" title="Clique para selecionar só o número">${esc(x)}</span>`).join('<span style="user-select:none"> · </span>')}</div></td>
       <td class="num">${l.gasto?fmtMoney0(l.gasto):'—'}</td>
       <td class="num">${l.impressoes?fmtNum(l.impressoes):'—'}</td>
       <td class="num">${l.cpm?fmtMoney0(l.cpm):'—'}</td>
@@ -6053,11 +6134,13 @@ function perpNivelDados(){
     return A.rowsAll ? A.rowsAll.map(r=>({id:r.id,name:r.name,_tokenId:r._tokenId,
       spend:r._spendBRL||0,impr:r.impressions||0,clicks:r.clicks||0,
       receita:r._receita||0,front:r._vendasFront||0,
-      lpv:r.landing_page_views||0, ic:r.initiate_checkout||0}))
+      lpv:r.landing_page_views||0, ic:r.initiate_checkout||0,
+      _status:r.effective_status||'', _incerto:!!r._statusIncerto}))
       : A.rows.map(r=>({id:r.id,name:r.name,_tokenId:r._tokenId,
       spend:r._spendBRL||0,impr:r.impressions||0,clicks:r.clicks||0,
       receita:r._receita||0,front:r._vendasFront||0,
-      lpv:r.landing_page_views||0, ic:r.initiate_checkout||0}));
+      lpv:r.landing_page_views||0, ic:r.initiate_checkout||0,
+      _status:r.effective_status||'', _incerto:!!r._statusIncerto}));
   }
   const ads=Object.values(_adsUnificados()).filter(a=>matchFunnel(a.campaign_name||''));
   // No _topAds o anúncio é 'id'/'name'; o conjunto tem campos próprios.
@@ -6081,7 +6164,28 @@ function perpNivelDados(){
 function perpNivelCompleto(){
   const nivel=S.perpLevel||'campanha';
   const vt=_vturbPorNivel(nivel), mt=_metaPorNivel(nivel);
-  return perpNivelDados().map(r=>_completaLinha(r, vt[String(r.id)], mt[String(r.id)]));
+  const st=S._pitchStatus||{};
+  const tab = nivel==='campanha' ? (st.camp||{}) : (nivel==='conjunto' ? (st.adset||{}) : (st.ad||{}));
+  return perpNivelDados().map(r=>{
+    const l=_completaLinha(r, vt[String(r.id)], mt[String(r.id)]);
+    // Em campanha o estado já vem junto de S.data. Nos outros níveis vem da
+    // leitura por lote; se ela ainda não rodou fica vazio e a tela mostra um
+    // traço, que é mais honesto do que chutar "ativo".
+    if(!l._status) l._status = tab[String(l.id)] || '';
+    l._ativo = l._status==='ACTIVE' ? 1 : (l._status ? 0 : null);
+    return l;
+  });
+}
+
+// ACTIVE é o único estado que quer dizer rodando. Todo o resto (PAUSED,
+// CAMPAIGN_PAUSED, ADSET_PAUSED, ARCHIVED, DISAPPROVED e companhia) está
+// parado, e a diferença entre eles não muda a decisão de quem lê a tabela.
+function _selo(r){
+  if(r._incerto) return '<span class="selo selo-duv" title="o token não confirmou o estado">? incerto</span>';
+  if(!r._status) return '<span class="sublin-id">—</span>';
+  if(r._status==='ACTIVE') return '<span class="selo selo-on">ativa</span>';
+  const rot = r._status==='ARCHIVED' ? 'arquivada' : 'pausada';
+  return `<span class="selo selo-off" title="${esc(r._status)}">${rot}</span>`;
 }
 
 function setPerpLevel(k){
@@ -6155,12 +6259,13 @@ function perpDetailCard(){
   const linha=r=>{
     const roas=r.spend>0?r.receita/r.spend:null;
     const olho=(nivel==='anuncio')?` <button title="Ver o anúncio" onclick="verPrevia('${esc(r.id)}','${esc(r._tokenId||'')}')" style="background:none;border:none;cursor:pointer;font-size:14px;padding:0 4px">👁</button>`:'';
-    const marco=(n,pct)=>`<td class="num">${fmtNum(n)}${pct!=null?`<div class="mini" style="text-transform:none;opacity:.6">${pct>=10?pct.toFixed(0):pct.toFixed(1)}%</div>`:''}</td>`;
-    return `<tr${S._sel&&S._sel[r.id]?' style="background:#f3eefe"':''}>
+    const marco=(n,pct)=>`<td class="num">${fmtNum(n)}${pct!=null?`<div class="mini sublin" style="text-align:right">${pct>=10?pct.toFixed(0):pct.toFixed(1)}%</div>`:''}</td>`;
+    return `<tr${S._sel&&S._sel[r.id]?' class="linha-sel"':''}>
       <td style="width:28px"><input type="checkbox" ${S._sel&&S._sel[r.id]?'checked':''} onclick="toggleSel('${esc(r.id)}',event)" style="cursor:pointer;width:16px;height:16px;accent-color:#7b2ff7"></td>
       <td style="text-align:left;max-width:320px;line-height:1.35">
         <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(r.name)}">${esc(r.name)}${olho}</div>
-        <div class="mini" style="text-transform:none;opacity:.45;white-space:nowrap;font-variant-numeric:tabular-nums"><span style="user-select:none">ID </span><span style="user-select:all">${esc(r.id||'—')}</span></div></td>
+        <div class="mini sublin-id"><span style="user-select:none">ID </span><span style="user-select:all">${esc(r.id||'—')}</span></div></td>
+      <td style="text-align:left">${_selo(r)}</td>
       <td class="num">${mS(r.spend)}</td>
       <td class="num">${fmtNum(r.impr)}</td>
       <td class="num">${r.cpm!=null?mS(r.cpm):'—'}</td>
@@ -6194,11 +6299,13 @@ function perpDetailCard(){
       <input placeholder="buscar por nome ou ID…" value="${esc(S.perpBusca||'')}" oninput="setPerpBusca(this.value)" style="max-width:340px;padding:5px 10px;font-size:12px">
       ${S.perpBusca?`<button class="btn btn-gray btn-sm" style="padding:3px 10px" onclick="setPerpBusca('')">limpar</button>`:''}
       <span class="mini">selecione ${NIVEL_LABEL[nivel]}s para agir em massa${nivel==='anuncio'?' · anúncio só pausa e ativa':''}
-        · clique no título da coluna para ordenar</span>
+        · clique no título da coluna para ordenar
+        · a lista traz tudo que gastou no período, pausadas incluídas</span>
     </div>
-    <div style="overflow-x:auto"><table class="dim-tbl" style="font-size:12px">
+    <div style="overflow-x:auto"><table class="dim-tbl tab-compacta com-chk">
     <thead><tr><th style="width:28px"><input type="checkbox" ${todas?'checked':''} onclick="sheetSelAll(${JSON.stringify(ids).replace(/"/g,'&quot;')})" style="cursor:pointer;width:16px;height:16px;accent-color:#7b2ff7"></th>
       ${cabD('name', nivel==='campanha'?'Campanha':nivel==='conjunto'?'Conjunto':'Anúncio', 'text-align:left')}
+      ${cabD('_ativo','Estado','text-align:left')}
       ${cabD('spend','Gasto')}${cabD('impr','Impr.')}${cabD('cpm','CPM')}
       ${cabD('clicks','Cliques')}${cabD('ctrCalc','CTR')}${cabD('cpc','CPC')}
       ${cabD('lpv','Page view')}${cabD('cLpv','Custo/PV')}
@@ -6207,13 +6314,15 @@ function perpDetailCard(){
       ${cabD('pitch','Pitch')}${cabD('taxaPitch','Taxa de pitch')}${cabD('custoPitch','Custo/pitch')}
       ${cabD('ic','IC','border-left:2px solid #e0d8f5')}${cabD('cIc','CIC')}
       ${cabD('front','Vendas')}${cabD('cpa','CPA')}${cabD('receita','Receita')}${cabD('roas','ROAS')}</tr></thead>
-    <tbody>${rows.length?rows.map(linha).join(''):`<tr><td colspan="26" class="empty">${q?'Nada encontrado.':'Sem dados no período.'}</td></tr>`}</tbody>
+    <tbody>${rows.length?rows.map(linha).join(''):`<tr><td colspan="27" class="empty">${q?'Nada encontrado.':'Sem dados no período.'}</td></tr>`}</tbody>
     <tfoot>${(()=>{
       // Todo custo e toda taxa do rodapé sai da divisão dos totais, nunca da
       // média das linhas: a campanha que gastou mais tem que pesar mais.
       const d=(a,b)=>b?a/b:null, m0=x=>x!=null?mS(x):'', m2=x=>x!=null?fmtMoney(x):'';
       const baseT=T.curva||T.plays||0;
+      const nAtivas=rows.filter(r=>r._status==='ACTIVE').length;
       return `<tr style="border-top:2px solid #7b2ff7;font-weight:700"><td></td><td>TOTAL (${rows.length})</td>
+      <td class="mini" style="text-align:left;text-transform:none;font-weight:400">${nAtivas} ativa(s)</td>
       <td class="num">${mS(T.spend)}</td>
       <td class="num">${fmtNum(T.impr)}</td>
       <td class="num">${m0(d(T.spend*1000,T.impr))}</td>
