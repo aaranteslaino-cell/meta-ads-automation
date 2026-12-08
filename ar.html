@@ -278,6 +278,7 @@ if(S.pitchLimite == null) S.pitchLimite = 15;
 if(!S.pitchSort || typeof S.pitchSort.campo !== 'string') S.pitchSort = {campo:'pitch', dir:'desc'};
 if(typeof S.pitchAgrupar !== 'boolean') S.pitchAgrupar = true;
 if(!S.pitchAberto || typeof S.pitchAberto !== 'object') S.pitchAberto = {};
+if(!S.perpSort || typeof S.perpSort.campo !== 'string') S.perpSort = {campo:'spend', dir:'desc'};
 if(typeof S.pitchBusca !== 'string') S.pitchBusca = '';
 if(typeof S.pitchFiltroCampo !== 'string') S.pitchFiltroCampo = '';
 if(S.pitchFiltroOp !== '<=') S.pitchFiltroOp = '>=';
@@ -1370,7 +1371,8 @@ function _contaDoInsight(r){
 function _mapeiaAnuncio(r){
   const vv=(f)=>{const a=r[f];return (a&&a.length)?(parseFloat(a[0].value)||0):0;};
   return {
-    id:r.ad_id, name:r.ad_name||'(sem nome)', campaign_name:r.campaign_name,
+    id:r.ad_id, name:r.ad_name||'(sem nome)',
+    campaign_id:r.campaign_id, campaign_name:r.campaign_name,
     adset_id:r.adset_id, adset_name:r.adset_name,
     spend:parseFloat(r.spend)||0, impressions:parseInt(r.impressions)||0, clicks:parseInt(r.clicks)||0,
     ctr:parseFloat(r.ctr)||0, cpm:parseFloat(r.cpm)||0, cpc:parseFloat(r.cpc)||0,
@@ -5963,6 +5965,86 @@ function renderCreativeAnalysis(ads){
 // fonte da aba Criativos. Por isso, ao entrar em Conjunto ou Anúncio, ele pede
 // o carregamento de anúncios se ainda não tiver.
 
+// ── As métricas do card por anúncio, somadas por campanha e por conjunto ────
+//
+// O VTurb só sabe de anúncio: o utm_content carrega o ID do anúncio e nada
+// mais. Para responder "quantos chegaram no pitch nesta campanha" é preciso
+// subir pelo caminho anúncio → conjunto → campanha, e quem conhece esse
+// caminho é o payload do Meta que já foi lido em S._pitchMeta.
+
+// Junta as duas fontes de anúncio numa só. S._pitchMeta vem da leitura por ID
+// (rápida e certeira) e S._topAds da varredura por conta (mais abrangente).
+// Quando os dois têm o mesmo anúncio, vale o primeiro.
+function _adsUnificados(){
+  const m={};
+  (S._topAds||[]).forEach(a=>{ if(a && a.id) m[String(a.id)]=a; });
+  Object.keys(S._pitchMeta||{}).forEach(id=>{ m[String(id)]=S._pitchMeta[id]; });
+  return m;
+}
+
+const PITCH_SOMA=['views','plays','pitch','min1','p25','p50','curva'];
+
+// nivel: 'campanha' | 'conjunto' | 'anuncio'. Devolve {id: {views, plays, ...}}
+function _vturbPorNivel(nivel){
+  const porAd=(S._pitch&&S._pitch.porAd)||{};
+  const ads=_adsUnificados();
+  const chave = nivel==='campanha' ? 'campaign_id' : (nivel==='conjunto' ? 'adset_id' : null);
+  const out={};
+  Object.keys(porAd).forEach(adId=>{
+    const a=ads[String(adId)];
+    const k = chave ? (a && a[chave]) : adId;
+    if(!k) return;                       // anúncio que nenhum token alcançou
+    const v=porAd[adId];
+    const x=out[String(k)] || (out[String(k)]={});
+    PITCH_SOMA.forEach(f=>{ x[f]=(x[f]||0)+(Number(v[f])||0); });
+  });
+  return out;
+}
+
+// Soma por nível as métricas de anúncio que não existem no nível de campanha
+// de S.data: page view, checkout iniciado e os custos deles.
+function _metaPorNivel(nivel){
+  const ads=_adsUnificados();
+  const usd=arUsd();
+  const chave = nivel==='campanha' ? 'campaign_id' : (nivel==='conjunto' ? 'adset_id' : 'id');
+  const out={};
+  Object.keys(ads).forEach(id=>{
+    const a=ads[id], k=a&&a[chave];
+    if(!k) return;
+    const brl=v=>((a._currency||'BRL')==='USD')?(Number(v)||0)*usd:(Number(v)||0);
+    const x=out[String(k)] || (out[String(k)]={lpv:0, ic:0, gastoAds:0});
+    x.lpv += Number(a.lpv)||0;
+    x.ic  += Number(a.ic)||0;
+    x.gastoAds += brl(a.spend);
+  });
+  return out;
+}
+
+// Completa uma linha do Detalhamento com tudo que a tabela por anúncio mostra.
+function _completaLinha(r, vt, mt){
+  const d=(a,b)=>(a!=null && b)? a/b : null;
+  const v=vt||{}, m=mt||{};
+  r.lpv = m.lpv || r.lpv || 0;
+  r.ic  = m.ic  || r.ic  || 0;
+  PITCH_SOMA.forEach(f=>{ r[f]=Number(v[f])||0; });
+  const base=r.curva || r.plays || 0;
+  r.cpm       = d(r.spend!=null?r.spend*1000:null, r.impr);
+  r.ctrCalc   = d(r.clicks!=null?r.clicks*100:null, r.impr);
+  r.cpc       = d(r.spend, r.clicks);
+  r.cLpv      = d(r.spend, r.lpv);
+  r.cIc       = d(r.spend, r.ic);
+  r.taxaPlay  = d(r.plays*100, r.views);
+  r.custoPlay = d(r.spend, r.plays);
+  r.taxaPitch = base ? r.pitch/base*100 : null;
+  r.pMin1     = base ? r.min1/base*100 : null;
+  r.p25pct    = base ? r.p25/base*100 : null;
+  r.p50pct    = base ? r.p50/base*100 : null;
+  r.custoPitch= d(r.spend, r.pitch);
+  r.cpa       = d(r.spend, r.front);
+  r.roas      = d(r.receita, r.spend);
+  return r;
+}
+
 function perpNivelDados(){
   const nivel=S.perpLevel||'campanha';
   const usd=parseFloat(S.usdBrl)>0?parseFloat(S.usdBrl):5.40;
@@ -5970,12 +6052,14 @@ function perpNivelDados(){
     const A=analyze();
     return A.rowsAll ? A.rowsAll.map(r=>({id:r.id,name:r.name,_tokenId:r._tokenId,
       spend:r._spendBRL||0,impr:r.impressions||0,clicks:r.clicks||0,
-      receita:r._receita||0,front:r._vendasFront||0}))
+      receita:r._receita||0,front:r._vendasFront||0,
+      lpv:r.landing_page_views||0, ic:r.initiate_checkout||0}))
       : A.rows.map(r=>({id:r.id,name:r.name,_tokenId:r._tokenId,
       spend:r._spendBRL||0,impr:r.impressions||0,clicks:r.clicks||0,
-      receita:r._receita||0,front:r._vendasFront||0}));
+      receita:r._receita||0,front:r._vendasFront||0,
+      lpv:r.landing_page_views||0, ic:r.initiate_checkout||0}));
   }
-  const ads=(S._topAds||[]).filter(a=>matchFunnel(a.campaign_name||''));
+  const ads=Object.values(_adsUnificados()).filter(a=>matchFunnel(a.campaign_name||''));
   // No _topAds o anúncio é 'id'/'name'; o conjunto tem campos próprios.
   const idK=nivel==='conjunto'?'adset_id':'id', nmK=nivel==='conjunto'?'adset_name':'name';
   const m={};
@@ -5992,12 +6076,27 @@ function perpNivelDados(){
   return Object.values(m);
 }
 
+// Envelope: pega os dados do nível e completa com VTurb e com as métricas de
+// anúncio somadas. Tudo que a tela usa passa por aqui.
+function perpNivelCompleto(){
+  const nivel=S.perpLevel||'campanha';
+  const vt=_vturbPorNivel(nivel), mt=_metaPorNivel(nivel);
+  return perpNivelDados().map(r=>_completaLinha(r, vt[String(r.id)], mt[String(r.id)]));
+}
+
 function setPerpLevel(k){
   // seleção não atravessa níveis: ids são de objetos diferentes
   S._sel={}; S.perpLevel=k; saveState(); render();
   if(k!=='campanha' && S._topAds==null && !S._topAdsLoading) loadTopAds();
 }
 function setPerpBusca(v){ S.perpBusca=v; render(); }
+function setPerpSort(campo){
+  const o=S.perpSort||{campo:'spend',dir:'desc'};
+  S.perpSort=(o.campo===campo)
+    ? {campo:campo, dir:(o.dir==='desc'?'asc':'desc')}
+    : {campo:campo, dir:(campo==='name'?'asc':'desc')};
+  saveState(); render();
+}
 
 async function execBulkPerp(action,pct){
   const nivel=S.perpLevel||'campanha', rotulo=NIVEL_LABEL[nivel]||'item';
@@ -6019,28 +6118,74 @@ function perpDetailCard(){
   }
 
   const q=(S.perpBusca||'').trim().toLowerCase();
-  let rows=perpNivelDados().filter(r=>(r.spend||0)>0);
+  let rows=perpNivelCompleto().filter(r=>(r.spend||0)>0);
   if(q) rows=rows.filter(r=>String(r.name).toLowerCase().includes(q)||String(r.id).includes(q));
-  rows.sort((a,b)=>b.spend-a.spend);
+
+  // Mesma regra da tabela por anúncio: vazio vai sempre para o fim, nos dois
+  // sentidos, porque um traço não disputa primeiro lugar de maior nem de menor.
+  const ordD = S.perpSort || {campo:'spend', dir:'desc'};
+  rows.sort((a,b)=>{
+    if(ordD.campo==='name') return ordD.dir==='asc'
+      ? String(a.name||'').localeCompare(String(b.name||''),'pt')
+      : String(b.name||'').localeCompare(String(a.name||''),'pt');
+    const num=v=>(v==null||v===''||isNaN(v))?null:Number(v);
+    const na=num(a[ordD.campo]), nb=num(b[ordD.campo]);
+    if(na==null && nb==null) return (b.spend||0)-(a.spend||0);
+    if(na==null) return 1;
+    if(nb==null) return -1;
+    if(na===nb) return (b.spend||0)-(a.spend||0);
+    return ordD.dir==='desc' ? nb-na : na-nb;
+  });
+
+  const cabD=(campo,rotulo,estilo)=>{
+    const ativo=ordD.campo===campo;
+    const seta=ativo?(ordD.dir==='desc'?' ▾':' ▴'):'';
+    const esq=!!(estilo&&estilo.indexOf('text-align:left')>=0);
+    return `<th class="${esq?'':'num'}" style="${estilo?estilo+';':''}cursor:pointer;user-select:none;${ativo?'color:#7b2ff7':''}"
+      title="Ordenar por ${esc(rotulo)}" onclick="setPerpSort('${campo}')">${esc(rotulo)}${seta}</th>`;
+  };
 
   const ids=rows.map(r=>r.id).filter(Boolean);
   const todas=ids.length&&ids.every(id=>S._sel&&S._sel[id]);
-  const T=rows.reduce((a,r)=>({spend:a.spend+r.spend,receita:a.receita+r.receita,front:a.front+r.front,impr:a.impr+r.impr,clicks:a.clicks+r.clicks}),{spend:0,receita:0,front:0,impr:0,clicks:0});
+  const TT=f=>rows.reduce((x,r)=>x+(Number(r[f])||0),0);
+  const T={spend:TT('spend'),receita:TT('receita'),front:TT('front'),impr:TT('impr'),clicks:TT('clicks'),
+    lpv:TT('lpv'),ic:TT('ic'),views:TT('views'),plays:TT('plays'),pitch:TT('pitch'),
+    min1:TT('min1'),p25:TT('p25'),p50:TT('p50'),curva:TT('curva')};
 
   const linha=r=>{
     const roas=r.spend>0?r.receita/r.spend:null;
     const olho=(nivel==='anuncio')?` <button title="Ver o anúncio" onclick="verPrevia('${esc(r.id)}','${esc(r._tokenId||'')}')" style="background:none;border:none;cursor:pointer;font-size:14px;padding:0 4px">👁</button>`:'';
+    const marco=(n,pct)=>`<td class="num">${fmtNum(n)}${pct!=null?`<div class="mini" style="text-transform:none;opacity:.6">${pct>=10?pct.toFixed(0):pct.toFixed(1)}%</div>`:''}</td>`;
     return `<tr${S._sel&&S._sel[r.id]?' style="background:#f3eefe"':''}>
       <td style="width:28px"><input type="checkbox" ${S._sel&&S._sel[r.id]?'checked':''} onclick="toggleSel('${esc(r.id)}',event)" style="cursor:pointer;width:16px;height:16px;accent-color:#7b2ff7"></td>
-      <td style="text-align:left;max-width:340px;white-space:normal;word-break:break-word;line-height:1.35">${esc(r.name)}${olho}</td>
-      <td class="mini" style="text-align:left">${esc(r.id||'—')}</td>
+      <td style="text-align:left;max-width:320px;line-height:1.35">
+        <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(r.name)}">${esc(r.name)}${olho}</div>
+        <div class="mini" style="text-transform:none;opacity:.45;white-space:nowrap;font-variant-numeric:tabular-nums"><span style="user-select:none">ID </span><span style="user-select:all">${esc(r.id||'—')}</span></div></td>
       <td class="num">${mS(r.spend)}</td>
+      <td class="num">${fmtNum(r.impr)}</td>
+      <td class="num">${r.cpm!=null?mS(r.cpm):'—'}</td>
+      <td class="num">${fmtNum(r.clicks)}</td>
+      <td class="num">${r.ctrCalc!=null?r.ctrCalc.toFixed(2)+'%':'—'}</td>
+      <td class="num">${r.cpc!=null?fmtMoney(r.cpc):'—'}</td>
+      <td class="num">${r.lpv?fmtNum(r.lpv):'—'}</td>
+      <td class="num">${r.cLpv!=null?fmtMoney(r.cLpv):'—'}</td>
+      <td class="num" style="border-left:2px solid #e0d8f5">${fmtNum(r.views)}</td>
+      <td class="num">${fmtNum(r.plays)}</td>
+      <td class="num">${r.taxaPlay!=null?r.taxaPlay.toFixed(0)+'%':'—'}</td>
+      <td class="num">${r.custoPlay!=null?fmtMoney(r.custoPlay):'—'}</td>
+      ${marco(r.min1, r.pMin1)}
+      ${marco(r.p25, r.p25pct)}
+      ${marco(r.p50, r.p50pct)}
+      <td class="num"><b style="color:${r.pitch>0?'#137333':'#888'}">${fmtNum(r.pitch)}</b></td>
+      <td class="num">${r.taxaPitch!=null?(r.taxaPitch>=10?r.taxaPitch.toFixed(0):r.taxaPitch.toFixed(1))+'%':'—'}</td>
+      <td class="num" style="font-weight:700">${r.custoPitch!=null?mS(r.custoPitch):'—'}</td>
+      <td class="num" style="border-left:2px solid #e0d8f5">${r.ic?fmtNum(r.ic):'—'}</td>
+      <td class="num">${r.cIc!=null?mS(r.cIc):'—'}</td>
+      <td class="num"><b style="color:${r.front>0?'#137333':'#888'}">${fmtNum(r.front)}</b></td>
+      <td class="num" style="font-weight:700">${(r.front&&r.spend)?mS(r.spend/r.front):'—'}</td>
       <td class="num">${mS(r.receita)}</td>
       <td class="num" style="font-weight:700;color:${roas==null?'#888':(roas>=1?'#137333':'#c5221f')}">${roas==null?'—':roas.toFixed(2)+'x'}</td>
-      <td class="num">${fmtNum(r.front)}</td>
-      <td class="num">${(r.front&&r.spend)?mS(r.spend/r.front):'—'}</td>
-      <td class="num">${r.impr?(r.clicks/r.impr*100).toFixed(2)+'%':'—'}</td>
-      <td class="num">${fmtNum(r.impr)}</td></tr>`+renderPrevia(r.id);
+      </tr>`+renderPrevia(r.id);
   };
 
   return `<div class="card">
@@ -6048,19 +6193,52 @@ function perpDetailCard(){
     <div class="row" style="margin:8px 0;gap:6px;align-items:center">
       <input placeholder="buscar por nome ou ID…" value="${esc(S.perpBusca||'')}" oninput="setPerpBusca(this.value)" style="max-width:340px;padding:5px 10px;font-size:12px">
       ${S.perpBusca?`<button class="btn btn-gray btn-sm" style="padding:3px 10px" onclick="setPerpBusca('')">limpar</button>`:''}
-      <span class="mini">selecione ${NIVEL_LABEL[nivel]}s para agir em massa${nivel==='anuncio'?' · anúncio só pausa e ativa':''}</span>
+      <span class="mini">selecione ${NIVEL_LABEL[nivel]}s para agir em massa${nivel==='anuncio'?' · anúncio só pausa e ativa':''}
+        · clique no título da coluna para ordenar</span>
     </div>
     <div style="overflow-x:auto"><table class="dim-tbl" style="font-size:12px">
     <thead><tr><th style="width:28px"><input type="checkbox" ${todas?'checked':''} onclick="sheetSelAll(${JSON.stringify(ids).replace(/"/g,'&quot;')})" style="cursor:pointer;width:16px;height:16px;accent-color:#7b2ff7"></th>
-      <th style="text-align:left">${nivel==='campanha'?'Campanha':nivel==='conjunto'?'Conjunto':'Anúncio'}</th>
-      <th style="text-align:left">ID</th><th class="num">Invest. ▾</th><th class="num">Receita</th><th class="num">ROAS</th>
-      <th class="num">Vendas</th><th class="num">CPA</th><th class="num">CTR</th><th class="num">Impr.</th></tr></thead>
-    <tbody>${rows.length?rows.map(linha).join(''):`<tr><td colspan="10" class="empty">${q?'Nada encontrado.':'Sem dados no período.'}</td></tr>`}</tbody>
-    <tfoot><tr style="border-top:2px solid #7b2ff7;font-weight:700"><td></td><td>TOTAL (${rows.length})</td><td></td>
-      <td class="num">${mS(T.spend)}</td><td class="num">${mS(T.receita)}</td>
-      <td class="num">${T.spend>0?(T.receita/T.spend).toFixed(2)+'x':'—'}</td>
-      <td class="num">${fmtNum(T.front)}</td><td class="num">${(T.front&&T.spend)?mS(T.spend/T.front):'—'}</td>
-      <td class="num">${T.impr?(T.clicks/T.impr*100).toFixed(2)+'%':'—'}</td><td class="num">${fmtNum(T.impr)}</td></tr></tfoot>
+      ${cabD('name', nivel==='campanha'?'Campanha':nivel==='conjunto'?'Conjunto':'Anúncio', 'text-align:left')}
+      ${cabD('spend','Gasto')}${cabD('impr','Impr.')}${cabD('cpm','CPM')}
+      ${cabD('clicks','Cliques')}${cabD('ctrCalc','CTR')}${cabD('cpc','CPC')}
+      ${cabD('lpv','Page view')}${cabD('cLpv','Custo/PV')}
+      ${cabD('views','Views','border-left:2px solid #e0d8f5')}${cabD('plays','Plays')}${cabD('taxaPlay','Play rate')}${cabD('custoPlay','Custo/play')}
+      ${cabD('min1','1 min')}${cabD('p25','25%')}${cabD('p50','50%')}
+      ${cabD('pitch','Pitch')}${cabD('taxaPitch','Taxa de pitch')}${cabD('custoPitch','Custo/pitch')}
+      ${cabD('ic','IC','border-left:2px solid #e0d8f5')}${cabD('cIc','CIC')}
+      ${cabD('front','Vendas')}${cabD('cpa','CPA')}${cabD('receita','Receita')}${cabD('roas','ROAS')}</tr></thead>
+    <tbody>${rows.length?rows.map(linha).join(''):`<tr><td colspan="26" class="empty">${q?'Nada encontrado.':'Sem dados no período.'}</td></tr>`}</tbody>
+    <tfoot>${(()=>{
+      // Todo custo e toda taxa do rodapé sai da divisão dos totais, nunca da
+      // média das linhas: a campanha que gastou mais tem que pesar mais.
+      const d=(a,b)=>b?a/b:null, m0=x=>x!=null?mS(x):'', m2=x=>x!=null?fmtMoney(x):'';
+      const baseT=T.curva||T.plays||0;
+      return `<tr style="border-top:2px solid #7b2ff7;font-weight:700"><td></td><td>TOTAL (${rows.length})</td>
+      <td class="num">${mS(T.spend)}</td>
+      <td class="num">${fmtNum(T.impr)}</td>
+      <td class="num">${m0(d(T.spend*1000,T.impr))}</td>
+      <td class="num">${fmtNum(T.clicks)}</td>
+      <td class="num">${T.impr?(T.clicks/T.impr*100).toFixed(2)+'%':''}</td>
+      <td class="num">${m2(d(T.spend,T.clicks))}</td>
+      <td class="num">${fmtNum(T.lpv)}</td>
+      <td class="num">${m2(d(T.spend,T.lpv))}</td>
+      <td class="num" style="border-left:2px solid #e0d8f5">${fmtNum(T.views)}</td>
+      <td class="num">${fmtNum(T.plays)}</td>
+      <td class="num">${T.views?(T.plays/T.views*100).toFixed(0)+'%':''}</td>
+      <td class="num">${m2(d(T.spend,T.plays))}</td>
+      <td class="num">${fmtNum(T.min1)}</td>
+      <td class="num">${fmtNum(T.p25)}</td>
+      <td class="num">${fmtNum(T.p50)}</td>
+      <td class="num">${fmtNum(T.pitch)}</td>
+      <td class="num">${baseT?(T.pitch/baseT*100).toFixed(1)+'%':''}</td>
+      <td class="num">${m0(d(T.spend,T.pitch))}</td>
+      <td class="num" style="border-left:2px solid #e0d8f5">${fmtNum(T.ic)}</td>
+      <td class="num">${m0(d(T.spend,T.ic))}</td>
+      <td class="num">${fmtNum(T.front)}</td>
+      <td class="num">${m0(d(T.spend,T.front))}</td>
+      <td class="num">${mS(T.receita)}</td>
+      <td class="num">${T.spend>0?(T.receita/T.spend).toFixed(2)+'x':'—'}</td></tr>`;
+    })()}</tfoot>
     </table></div>
     ${nivel!=='campanha'?`<div class="mini" style="margin-top:6px">Receita por conjunto e por anúncio vem da atribuição por UTM, então costuma ser menor que a da campanha.</div>`:''}
   </div>`;
