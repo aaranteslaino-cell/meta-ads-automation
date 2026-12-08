@@ -10,7 +10,10 @@
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f0f2f5;color:#1c1e21;min-height:100vh}
-.wrap{max-width:1400px;margin:0 auto;padding:20px}
+/* Antes o conteúdo era limitado a 1400px e só a tabela por anúncio escapava
+   disso, o que deixava um card mais largo que os outros. Agora a página toda
+   usa a largura da janela, e todos os blocos terminam na mesma linha. */
+.wrap{max-width:none;margin:0 auto;padding:20px}
 .card{background:#fff;border-radius:12px;padding:20px;margin-bottom:14px;box-shadow:0 1px 4px rgba(0,0,0,.08)}
 h1{color:#7b2ff7;font-size:22px;margin-bottom:2px}
 h2{font-size:17px;margin-bottom:14px}
@@ -40,11 +43,10 @@ tr.total{background:#f3eefe;font-weight:700}
 @keyframes spin{to{transform:rotate(360deg)}}
 .empty{padding:40px;text-align:center;color:#888;font-style:italic}
 .tbl-wrap{max-height:560px;overflow:auto;border-radius:8px;border:1px solid #eee}
-/* A tabela por anúncio tem 22 colunas. Dentro dos 1400px do .wrap ela não
-   cabe de jeito nenhum, e a tela do Arthur é bem mais larga que isso. Então
-   este card escapa do .wrap e ocupa a janela toda. */
-.card-largo{width:calc(100vw - 32px);margin-left:calc(50% - 50vw + 16px);max-width:none}
-@media (max-width:1200px){.card-largo{width:auto;margin-left:0}}
+/* O card da tabela por anúncio não precisa mais escapar do .wrap: a página
+   inteira já usa a largura da janela. Mantido como classe neutra para não
+   quebrar quem já tem a marcação. */
+.card-largo{width:auto;margin-left:0;max-width:none}
 /* Fonte e respiro menores para caber sem apertar os números. */
 .tab-compacta{font-size:11px}
 .tab-compacta th,.tab-compacta td{padding:4px 6px}
