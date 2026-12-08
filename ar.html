@@ -1182,6 +1182,18 @@ async function fetchAdEntities(parentId, tokenId){
   return r.data||[];
 }
 const VIDEO_FIELDS='video_play_actions,video_thruplay_watched_actions,video_p25_watched_actions,video_p50_watched_actions,video_p75_watched_actions,video_p100_watched_actions,video_avg_time_watched_actions';
+// INSIGHT_FIELDS e VIDEO_FIELDS repetem os quatro video_pXX_watched_actions, e
+// o Meta recusa a chamada INTEIRA quando um campo aparece duas vezes:
+//   (2500) Field video_p25_watched_actions specified more than once
+// Era isso que derrubava toda leitura de anúncio, nos dois caminhos. Junta e
+// tira repetido antes de montar a querystring.
+function _camposUnicos(){
+  const vistos={}, out=[];
+  [].slice.call(arguments).join(',').split(',').forEach(c=>{
+    const k=c.trim(); if(!k || vistos[k]) return; vistos[k]=1; out.push(k);
+  });
+  return out.join(',');
+}
 // Chamada com prazo. Sem isso, um pedido que o Meta nunca responde segura a
 // varredura inteira e a tela fica dizendo "buscando" sem nada acontecer.
 async function _fetchJsonPrazo(url, ms){
@@ -1194,7 +1206,8 @@ async function _fetchJsonPrazo(url, ms){
 async function fetchAdInsights(parentId, tokenId, campaignFilter, aviso){
   const _av = typeof aviso==='function' ? aviso : function(){};
   const tok=getTokenById(tokenId);
-  const flds=encodeURIComponent(INSIGHT_FIELDS+','+VIDEO_FIELDS+',ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name');
+  const flds=encodeURIComponent(_camposUnicos(INSIGHT_FIELDS, VIDEO_FIELDS,
+    'ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name'));
   const qs=[`level=ad`,`fields=${flds}`,`limit=500`];
   // mesma janela do rótulo e do Supabase, ver periodRange()
   qs.push('time_range='+encodeURIComponent(JSON.stringify(sheetWindow())));
@@ -1266,8 +1279,8 @@ async function _insightsEmLote(ids, tok, aviso, onLote, onErro){
   const _av = typeof aviso==='function' ? aviso : function(){};
   const _ok = typeof onLote==='function' ? onLote : function(){};
   const _erro = typeof onErro==='function' ? onErro : function(){};
-  const flds = INSIGHT_FIELDS+','+VIDEO_FIELDS+
-    ',ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,account_id,account_currency';
+  const flds = _camposUnicos(INSIGHT_FIELDS, VIDEO_FIELDS,
+    'ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,account_id,account_currency');
   const tr = JSON.stringify(sheetWindow());
   const achados = {};
   for(let i=0;i<ids.length;i+=LOTE_INSIGHTS){
