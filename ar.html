@@ -274,6 +274,7 @@ S._funil = null; S._funilLoading = false; S._funilErro = null;
 S._pitch = null; S._pitchLoading = false; S._pitchErro = null;
 if(S.pitchLimite == null) S.pitchLimite = 15;
 if(!S.pitchSort || typeof S.pitchSort.campo !== 'string') S.pitchSort = {campo:'pitch', dir:'desc'};
+if(typeof S.pitchAgrupar !== 'boolean') S.pitchAgrupar = true;
 if(typeof S.pitchBusca !== 'string') S.pitchBusca = '';
 if(typeof S.pitchFiltroCampo !== 'string') S.pitchFiltroCampo = '';
 if(S.pitchFiltroOp !== '<=') S.pitchFiltroOp = '>=';
@@ -4504,6 +4505,72 @@ async function playersComTrafego(ini, fim){
 // deram play e quantos chegaram no pitch. Cruzando com o gasto do Meta sai o
 // custo por pessoa que chegou no pitch, que é a métrica que separa criativo
 // que traz curioso de criativo que traz comprador.
+// O mesmo criativo sobe em várias campanhas, contas e BMs, e cada subida ganha
+// um ID de anúncio diferente. Olhar linha a linha esconde o desempenho real
+// dele: um criativo com 3 subidas aparece três vezes com um terço do volume
+// em cada. Esta chave diz quando duas linhas são o mesmo criativo.
+//
+// Separar letra de número é o que faz "AD03" e "(new)AD3" caírem juntos, que
+// é o caso real da operação: o "(new)" marca versão nova do mesmo criativo, e
+// o zero à esquerda é só jeito de escrever. "AD05 - Hook 6" e "AD05 - Hook 8"
+// continuam separados, porque o hook é outro.
+function _chaveCriativo(l){
+  let n = norm(l.nome||'');
+  if(!n) return 'id:'+l.id;             // sem nome não agrupa com ninguém
+  n = n.replace(/\(\s*new\s*\)/g,' ')
+       .replace(/([a-z])(\d)/g,'$1 $2')
+       .replace(/(\d)([a-z])/g,'$1 $2')
+       .replace(/[^a-z0-9]+/g,' ')
+       .replace(/\b0+(\d)/g,'$1')
+       .trim();
+  return n || ('id:'+l.id);
+}
+
+function _agrupaCriativos(linhas){
+  const SOMA=['gasto','impressoes','cliques','lpv','ic','compras','receita',
+              'views','plays','pitch','min1','p25','p50','curva'];
+  const mapa={}, ordem=[];
+  linhas.forEach(l=>{
+    const k=_chaveCriativo(l);
+    let x=mapa[k];
+    if(!x){
+      x=mapa[k]={ id:l.id, ids:[], nome:l.nome, campanhas:[] };
+      SOMA.forEach(f=>{ x[f]=null; });
+      ordem.push(k);
+    }
+    x.ids.push(String(l.id));
+    (l.campanha?[l.campanha]:[]).forEach(c=>{ if(x.campanhas.indexOf(c)<0) x.campanhas.push(c); });
+    SOMA.forEach(f=>{
+      const v=l[f];
+      if(v==null || v==='' || isNaN(v)) return;
+      x[f]=(x[f]==null?0:x[f])+Number(v);
+    });
+  });
+  // Toda taxa e todo custo é recalculado do total somado. Tirar a média das
+  // taxas das subidas daria outro número, e errado: quem gastou mais pesa mais.
+  return ordem.map(k=>{
+    const x=mapa[k];
+    const d=(a,b)=>(a!=null && b)? a/b : null;
+    const base=x.curva || x.plays || 0;
+    x.campanha = x.campanhas.join('  +  ') || null;
+    x.ctr        = d(x.cliques!=null?x.cliques*100:null, x.impressoes);
+    x.cpc        = d(x.gasto, x.cliques);
+    x.cpm        = d(x.gasto!=null?x.gasto*1000:null, x.impressoes);
+    x.cLpv       = d(x.gasto, x.lpv);
+    x.cIc        = d(x.gasto, x.ic);
+    x.taxaPlay   = d(x.plays!=null?x.plays*100:null, x.views);
+    x.taxaPitch  = base ? x.pitch/base*100 : null;
+    x.pMin1      = base ? x.min1/base*100 : null;
+    x.p25pct     = base ? x.p25/base*100 : null;
+    x.p50pct     = base ? x.p50/base*100 : null;
+    x.custoPlay  = d(x.gasto, x.plays);
+    x.custoPitch = d(x.gasto, x.pitch);
+    x.cpa        = d(x.gasto, x.compras);
+    return x;
+  });
+}
+function setPitchAgrupar(v){ S.pitchAgrupar=!!v; saveState(); render(); }
+
 // Mesma lista que monta o seletor do filtro e que nomeia a coluna ordenada.
 const PITCH_CAMPOS=[
   ['gasto','Gasto'],['impressoes','Impressões'],['cpm','CPM'],['cliques','Cliques'],['ctr','CTR'],['cpc','CPC'],
@@ -4642,7 +4709,7 @@ function renderPitchPorAnuncio(A){
     // ser o mais barato quando na verdade é o desconhecido.
     const temM=!!metaPorAd[id];
     const nulo=x=>temM?(x||0):null;
-    return { id, ...v, nome:m.nome||null, campanha:m.campanha||null, gasto:nulo(m.gasto),
+    return { id, ids:[String(id)], ...v, nome:m.nome||null, campanha:m.campanha||null, gasto:nulo(m.gasto),
       impressoes:nulo(m.impressoes), cliques:nulo(m.cliques), ctr:m.ctr, cpc:m.cpc, cpm:m.cpm,
       lpv:nulo(m.lpv), cLpv:m.cLpv, ic:nulo(m.ic), cIc:m.cIc,
       compras:venda.front||0, receita:venda.receita||0,
@@ -4656,6 +4723,8 @@ function renderPitchPorAnuncio(A){
       cpa: (m.gasto && venda.front) ? m.gasto/venda.front : null };
   });
 
+  if(S.pitchAgrupar !== false) linhas = _agrupaCriativos(linhas);
+
   // Filtros. O texto procura em nome, campanha e ID ao mesmo tempo, que é
   // como se procura na prática ("aquele AD05", "os de catálogo", um ID colado).
   const achados = linhas.length;
@@ -4663,7 +4732,7 @@ function renderPitchPorAnuncio(A){
   if(busca) linhas = linhas.filter(l =>
     norm(l.nome||'').includes(busca) ||
     norm(l.campanha||'').includes(busca) ||
-    String(l.id).includes(busca));
+    (l.ids||[l.id]).some(x=>String(x).includes(busca)));
 
   // No filtro numérico, anúncio sem o dado sai da lista em vez de contar como
   // zero: "gastou mais de 200" não é pergunta que um desconhecido responde.
@@ -4756,6 +4825,9 @@ function renderPitchPorAnuncio(A){
       Nome e campanha cortados mostram o texto inteiro ao passar o mouse.</div>
     ${aviso}${semMeta}
     <div class="row" style="margin-bottom:10px;gap:6px">
+      <label style="display:flex;align-items:center;gap:5px;text-transform:none;font-size:13px;font-weight:600;color:#1c1e21;margin:0;cursor:pointer"
+        title="Junta numa linha só o mesmo criativo subido em campanhas, contas ou BMs diferentes">
+        <input type="checkbox" style="width:auto" ${S.pitchAgrupar!==false?'checked':''} onchange="setPitchAgrupar(this.checked)"> agrupar iguais</label>
       <input data-pitchbusca type="search" placeholder="Buscar por nome, campanha ou ID"
         value="${esc(S.pitchBusca||'')}" oninput="setPitchBusca(this.value)"
         style="width:280px;padding:6px 10px;font-size:13px">
@@ -4793,8 +4865,8 @@ function renderPitchPorAnuncio(A){
       return `<tr>
       <td style="text-align:left;line-height:1.4;max-width:300px">
         <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(l.nome||('anúncio '+l.id))}">${l.nome?esc(l.nome):`<span class="mini">(nome não veio do Meta)</span>`}</div>
-        ${l.campanha?`<div class="mini" style="text-transform:none;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(l.campanha)}">${esc(l.campanha)}</div>`:''}
-        <div class="mini" style="text-transform:none;opacity:.45;white-space:nowrap;font-variant-numeric:tabular-nums"><span style="user-select:none">ID </span><span style="user-select:all" title="Clique para selecionar só o número">${esc(l.id)}</span></div></td>
+        ${l.campanha?`<div class="mini" style="text-transform:none;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(l.campanha)}">${(l.ids&&l.ids.length>1)?`<b style="color:#7b2ff7">${l.ids.length} subidas</b> · `:''}${esc(l.campanha)}</div>`:''}
+        <div class="mini" style="text-transform:none;opacity:.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums" title="${esc((l.ids||[l.id]).join('  '))}"><span style="user-select:none">ID </span>${(l.ids||[l.id]).map(x=>`<span style="user-select:all" title="Clique para selecionar só o número">${esc(x)}</span>`).join('<span style="user-select:none"> · </span>')}</div></td>
       <td class="num">${l.gasto?fmtMoney0(l.gasto):'—'}</td>
       <td class="num">${l.impressoes?fmtNum(l.impressoes):'—'}</td>
       <td class="num">${l.cpm?fmtMoney0(l.cpm):'—'}</td>
