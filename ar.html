@@ -275,6 +275,7 @@ S._pitch = null; S._pitchLoading = false; S._pitchErro = null;
 if(S.pitchLimite == null) S.pitchLimite = 15;
 if(!S.pitchSort || typeof S.pitchSort.campo !== 'string') S.pitchSort = {campo:'pitch', dir:'desc'};
 if(typeof S.pitchAgrupar !== 'boolean') S.pitchAgrupar = true;
+if(!S.pitchAberto || typeof S.pitchAberto !== 'object') S.pitchAberto = {};
 if(typeof S.pitchBusca !== 'string') S.pitchBusca = '';
 if(typeof S.pitchFiltroCampo !== 'string') S.pitchFiltroCampo = '';
 if(S.pitchFiltroOp !== '<=') S.pitchFiltroOp = '>=';
@@ -4534,11 +4535,12 @@ function _agrupaCriativos(linhas){
     const k=_chaveCriativo(l);
     let x=mapa[k];
     if(!x){
-      x=mapa[k]={ id:l.id, ids:[], nome:l.nome, campanhas:[] };
+      x=mapa[k]={ id:l.id, ids:[], nome:l.nome, campanhas:[], membros:[] };
       SOMA.forEach(f=>{ x[f]=null; });
       ordem.push(k);
     }
     x.ids.push(String(l.id));
+    x.membros.push(l);
     (l.campanha?[l.campanha]:[]).forEach(c=>{ if(x.campanhas.indexOf(c)<0) x.campanhas.push(c); });
     SOMA.forEach(f=>{
       const v=l[f];
@@ -4570,6 +4572,11 @@ function _agrupaCriativos(linhas){
   });
 }
 function setPitchAgrupar(v){ S.pitchAgrupar=!!v; saveState(); render(); }
+function togglePitchGrupo(id){
+  S.pitchAberto = S.pitchAberto || {};
+  if(S.pitchAberto[id]) delete S.pitchAberto[id]; else S.pitchAberto[id]=1;
+  saveState(); render();
+}
 
 // Mesma lista que monta o seletor do filtro e que nomeia a coluna ordenada.
 const PITCH_CAMPOS=[
@@ -4822,7 +4829,8 @@ function renderPitchPorAnuncio(A){
       <b>Custo por pitch</b> é o gasto do anúncio dividido por quantas pessoas ele levou até lá: é o número que separa
       criativo que traz curioso de criativo que traz comprador.
       <b>Clique no título de qualquer coluna para ordenar por ela</b>, e de novo para inverter.
-      Nome e campanha cortados mostram o texto inteiro ao passar o mouse.</div>
+      Nome e campanha cortados mostram o texto inteiro ao passar o mouse.
+      Na linha agrupada, o <b style="color:#7b2ff7">▸</b> abre os números de cada subida separada.</div>
     ${aviso}${semMeta}
     <div class="row" style="margin-bottom:10px;gap:6px">
       <label style="display:flex;align-items:center;gap:5px;text-transform:none;font-size:13px;font-weight:600;color:#1c1e21;margin:0;cursor:pointer"
@@ -4860,13 +4868,20 @@ function renderPitchPorAnuncio(A){
       ${cab2('ic','IC','border-left:2px solid #e0d8f5')}${cab2('cIc','CIC')}
       ${cab2('compras','Compras')}${cab2('cpa','Custo/compra')}
     </tr></thead><tbody>
-    ${mostrar.map(l=>{
+    ${(()=>{
       const marco=(n,pct)=>`<td class="num">${fmtNum(n)}${pct!=null?`<div class="mini" style="text-transform:none;opacity:.6">${pct>=10?pct.toFixed(0):pct.toFixed(1)}%</div>`:''}</td>`;
-      return `<tr>
-      <td style="text-align:left;line-height:1.4;max-width:300px">
-        <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(l.nome||('anúncio '+l.id))}">${l.nome?esc(l.nome):`<span class="mini">(nome não veio do Meta)</span>`}</div>
-        ${l.campanha?`<div class="mini" style="text-transform:none;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(l.campanha)}">${(l.ids&&l.ids.length>1)?`<b style="color:#7b2ff7">${l.ids.length} subidas</b> · `:''}${esc(l.campanha)}</div>`:''}
-        <div class="mini" style="text-transform:none;opacity:.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums" title="${esc((l.ids||[l.id]).join('  '))}"><span style="user-select:none">ID </span>${(l.ids||[l.id]).map(x=>`<span style="user-select:all" title="Clique para selecionar só o número">${esc(x)}</span>`).join('<span style="user-select:none"> · </span>')}</div></td>
+
+      // Uma função só desenha a linha do grupo e a linha de cada subida: se
+      // fossem duas, bastava mexer numa coluna para elas desencontrarem.
+      const linhaDoAnuncio = (l, filho) => {
+      const grupo = !filho && l.ids && l.ids.length>1;
+      const aberto = grupo && S.pitchAberto && S.pitchAberto[l.id];
+      const ids = filho ? [l.id] : (l.ids||[l.id]);
+      return `<tr style="${filho?'background:#fbfaff':''}">
+      <td style="text-align:left;line-height:1.4;max-width:300px;${filho?'padding-left:26px':''}">
+        <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(l.nome||('anúncio '+l.id))}">${grupo?`<span onclick="togglePitchGrupo('${esc(l.id)}')" title="${aberto?'Fechar':'Ver cada subida separada'}" style="cursor:pointer;user-select:none;color:#7b2ff7;font-weight:700;display:inline-block;width:14px">${aberto?'▾':'▸'}</span>`:(filho?'<span style="opacity:.35">↳ </span>':'')}${l.nome?esc(l.nome):`<span class="mini">(nome não veio do Meta)</span>`}</div>
+        ${l.campanha?`<div class="mini" style="text-transform:none;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(l.campanha)}">${grupo?`<b style="color:#7b2ff7">${l.ids.length} subidas</b> · `:''}${esc(l.campanha)}</div>`:''}
+        <div class="mini" style="text-transform:none;opacity:.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums" title="${esc(ids.join('  '))}"><span style="user-select:none">ID </span>${ids.map(x=>`<span style="user-select:all" title="Clique para selecionar só o número">${esc(x)}</span>`).join('<span style="user-select:none"> · </span>')}</div></td>
       <td class="num">${l.gasto?fmtMoney0(l.gasto):'—'}</td>
       <td class="num">${l.impressoes?fmtNum(l.impressoes):'—'}</td>
       <td class="num">${l.cpm?fmtMoney0(l.cpm):'—'}</td>
@@ -4889,7 +4904,10 @@ function renderPitchPorAnuncio(A){
       <td class="num">${l.cIc?fmtMoney0(l.cIc):'—'}</td>
       <td class="num"><b style="color:${l.compras>0?'#137333':'#888'}">${fmtNum(l.compras)}</b></td>
       <td class="num" style="font-weight:700">${l.cpa!=null?fmtMoney0(l.cpa):'—'}</td>
-    </tr>`;}).join('')}
+    </tr>` + (aberto ? (l.membros||[]).map(m=>linhaDoAnuncio(m,true)).join('') : '');
+      };
+      return mostrar.map(l=>linhaDoAnuncio(l,false)).join('');
+    })()}
     </tbody><tfoot><tr style="border-top:2px solid #7b2ff7;font-weight:700">
       ${(()=>{
         // Os totais de custo saem da divisão dos totais, não da média das
