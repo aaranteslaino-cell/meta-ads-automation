@@ -40,6 +40,21 @@ tr.total{background:#f3eefe;font-weight:700}
 @keyframes spin{to{transform:rotate(360deg)}}
 .empty{padding:40px;text-align:center;color:#888;font-style:italic}
 .tbl-wrap{max-height:560px;overflow:auto;border-radius:8px;border:1px solid #eee}
+/* A tabela por anúncio tem 22 colunas. Dentro dos 1400px do .wrap ela não
+   cabe de jeito nenhum, e a tela do Arthur é bem mais larga que isso. Então
+   este card escapa do .wrap e ocupa a janela toda. */
+.card-largo{width:calc(100vw - 32px);margin-left:calc(50% - 50vw + 16px);max-width:none}
+@media (max-width:1200px){.card-largo{width:auto;margin-left:0}}
+/* Fonte e respiro menores para caber sem apertar os números. */
+.tab-compacta{font-size:11px}
+.tab-compacta th,.tab-compacta td{padding:4px 6px}
+.tab-compacta th{font-size:10px;letter-spacing:0}
+.tab-compacta .mini{font-size:10px}
+/* Se mesmo assim a janela for estreita e precisar arrastar, a coluna do
+   anúncio fica presa: arrastar sem saber de quem é a linha não serve. */
+.tab-compacta tbody td:first-child,.tab-compacta tfoot td:first-child{position:sticky;left:0;z-index:2;background:#fff;box-shadow:1px 0 0 #eee}
+.tab-compacta tfoot td:first-child{background:#f3eefe}
+.tab-compacta thead th:first-child{position:sticky;left:0;top:0;z-index:4;background:#f7f8fa;box-shadow:1px 0 0 #eee}
 .info-box{background:#e7f0fd;border-radius:8px;padding:10px 14px;font-size:13px;color:#1877f2}
 .warn-box{background:#fef3e2;border-radius:8px;padding:10px 14px;font-size:13px;color:#c47a00}
 .err-box{background:#fce8e6;border-radius:8px;padding:10px 14px;font-size:13px;color:#c5221f}
@@ -4669,7 +4684,7 @@ function renderPitchPorAnuncio(A){
             return `Ainda sem os dados do Meta. ${det}
               <button class="btn btn-gray btn-sm" onclick="reloadTopAds()">Tentar de novo</button>`; })()}</div>` : '';
 
-  return `<div class="card">${cab}
+  return `<div class="card card-largo">${cab}
     <div class="mini" style="text-transform:none;margin-bottom:10px;color:#888">
       O VTurb agrupa a audiência pela UTM, e o <b>utm_content</b> das suas campanhas carrega o <b>ID do anúncio</b>.
       É assim que dá para saber de qual criativo vem quem assiste até a oferta.
@@ -4677,9 +4692,10 @@ function renderPitchPorAnuncio(A){
       é sobre quem deu play. Lidos da curva de retenção, que respeita o período escolhido.
       <b>Custo por pitch</b> é o gasto do anúncio dividido por quantas pessoas ele levou até lá: é o número que separa
       criativo que traz curioso de criativo que traz comprador.
-      <b>Clique no título de qualquer coluna para ordenar por ela</b>, e de novo para inverter.</div>
+      <b>Clique no título de qualquer coluna para ordenar por ela</b>, e de novo para inverter.
+      Nome e campanha cortados mostram o texto inteiro ao passar o mouse.</div>
     ${aviso}${semMeta}
-    <div style="overflow-x:auto"><table style="font-size:13px"><thead><tr>
+    <div style="overflow-x:auto"><table class="tab-compacta"><thead><tr>
       ${cab2('nome','Anúncio','text-align:left')}
       ${cab2('gasto','Gasto')}${cab2('impressoes','Impr.')}${cab2('cliques','Cliques')}
       ${cab2('ctr','CTR')}${cab2('cpc','CPC')}${cab2('cpm','CPM')}
@@ -4693,9 +4709,9 @@ function renderPitchPorAnuncio(A){
     ${mostrar.map(l=>{
       const marco=(n,pct)=>`<td class="num">${fmtNum(n)}${pct!=null?`<div class="mini" style="text-transform:none;opacity:.6">${pct>=10?pct.toFixed(0):pct.toFixed(1)}%</div>`:''}</td>`;
       return `<tr>
-      <td style="text-align:left;white-space:nowrap;line-height:1.4">
-        <div style="white-space:nowrap">${l.nome?esc(l.nome):`<span class="mini">(nome não veio do Meta)</span>`}</div>
-        ${l.campanha?`<div class="mini" style="text-transform:none;opacity:.6;white-space:nowrap">${esc(l.campanha)}</div>`:''}
+      <td style="text-align:left;line-height:1.4;max-width:300px">
+        <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(l.nome||('anúncio '+l.id))}">${l.nome?esc(l.nome):`<span class="mini">(nome não veio do Meta)</span>`}</div>
+        ${l.campanha?`<div class="mini" style="text-transform:none;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(l.campanha)}">${esc(l.campanha)}</div>`:''}
         <div class="mini" style="text-transform:none;opacity:.45;user-select:all;white-space:nowrap;font-variant-numeric:tabular-nums">ID ${esc(l.id)}</div></td>
       <td class="num">${l.gasto?fmtMoney0(l.gasto):'—'}</td>
       <td class="num">${l.impressoes?fmtNum(l.impressoes):'—'}</td>
