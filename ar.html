@@ -1206,6 +1206,13 @@ async function fetchAdInsights(parentId, tokenId, campaignFilter){
   }
   return all;
 }
+// Mostra em que pé está a varredura sem redesenhar a tela inteira a cada
+// conta: redesenhar jogaria o scroll para o topo no meio da leitura.
+function _progTopAds(i, n, nome){
+  S._topAdsProg={i:i, n:n, nome:nome};
+  const el=document.getElementById('topads-prog');
+  if(el) el.textContent = n ? ` ${i} de ${n} conta(s)` + (nome?' · '+nome:'') : '';
+}
 async function fetchTopAds(){
   if(S._topAdsLoading) return; S._topAdsLoading=true; render();
   try{
@@ -1220,8 +1227,15 @@ async function fetchTopAds(){
     const f=currentFunnel();
     const campFilter=(S.view==='criativos')?(S.criativosFunnel&&S.criativosFunnel!=='ALL'?(FUNNELS.find(x=>x.key===S.criativosFunnel)||{}).match||'':''):f.match||'';
     const allAds=[]; let okCount=0, errCount=0, errNames=[];
-    for(let i=0;i<accs.length;i++){
-      const acc=accs[i];
+
+    // Em vez de uma conta por vez com 800ms de espera entre elas, três em
+    // paralelo e sem espera. A espera existia por medo do limite de chamadas,
+    // mas fetchAdInsights já recua sozinho quando o Meta responde limite, e
+    // com a varredura reduzida às contas do produto são poucas contas.
+    const fila=accs.slice(), nTotal=accs.length; let feitas=0;
+    _progTopAds(0, nTotal, '');
+
+    async function _umaConta(acc){
       try{
         const ins=await fetchAdInsights(acc.id,acc._tokenId,campFilter||null);
         const vv=(r,f)=>{const a=r[f];return (a&&a.length)?(parseFloat(a[0].value)||0):0;};
@@ -1244,8 +1258,12 @@ async function fetchTopAds(){
         })).filter(o=>(o.spend||0)>0);
         allAds.push(...mapped); okCount++;
       }catch(e){ errCount++; errNames.push(acc.name); console.warn('[TopAds] erro na conta', acc.name, e.message); }
-      if(i<accs.length-1) await new Promise(r=>setTimeout(r,800));
+      feitas++; _progTopAds(feitas, nTotal, acc.name);
     }
+
+    const trab=()=>(async()=>{ while(fila.length) await _umaConta(fila.shift()); })();
+    await Promise.all(Array.from({length: Math.min(3, nTotal||1)}, trab));
+
     S._topAds=allAds;
     S._topAdsMeta={ok:okCount, err:errCount, errNames, total:allAds.length};
   }catch(e){ S._topAds=[]; S._topAdsMeta={ok:0,err:0,errNames:[],total:0}; }
@@ -4372,7 +4390,7 @@ function renderPitchPorAnuncio(A){
   // pede sozinho na primeira vez.
   if(!temMeta && !S._topAdsLoading) setTimeout(loadTopAds, 0);
   const semMeta = !temMeta ? `<div class="mini" style="margin-bottom:8px;color:#b08900">
-      ${S._topAdsLoading ? '<span class="loading"></span> Buscando nome e gasto de cada anúncio no Meta…'
+      ${S._topAdsLoading ? '<span class="loading"></span> Buscando nome e gasto de cada anúncio no Meta…<span id="topads-prog">'+(S._topAdsProg?` ${S._topAdsProg.i} de ${S._topAdsProg.n} conta(s)`:'')+'</span>'
         : `Ainda sem os dados do Meta. <button class="btn btn-gray btn-sm" onclick="reloadTopAds()">Tentar de novo</button>`}</div>` : '';
 
   return `<div class="card">${cab}
