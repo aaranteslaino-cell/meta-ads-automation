@@ -267,6 +267,8 @@ S._vsl = null; S._vslLoading = false; S._vslErro = null;
 // eternamente dizendo que estava buscando, sem nunca buscar. Zerar aqui faz
 // o navegador que já está com o estado envenenado se curar sozinho.
 S._topAdsLoading = false; S._topAdsProg = null;
+S._pitchMeta = null; S._pitchMetaLoading = false; S._pitchMetaErro = null;
+S._pitchMetaProg = null; S._pitchMetaInicio = null; S._pitchMetaFalta = null; S._pitchMetaTotal = 0;
 // Só existe um funil aqui. A checagem contra FUNNELS evita a tela em branco
 // caso sobre no navegador um funil de uma versão anterior deste arquivo.
 if(!S.funnel || !FUNNELS.some(f=>f.key===S.funnel)) S.funnel='ARNUTRA';
@@ -340,7 +342,7 @@ S._pesquisa = null;       // painel da pesquisa de onboarding cruzada com compra
 S._pesquisaLoading = false;
 
 function loadState(){ try{ return JSON.parse(localStorage.getItem('mao_arnutra_state')); }catch(e){ return null; } }
-function saveState(){ try{ localStorage.setItem('mao_arnutra_state', JSON.stringify({...S, data:[], accounts:[], _rev:null, _comp:null, _exec:{}, _otim:null, _intraday:null, _funis:null, _topAds:null, _topPub:null, _crossover:null, _crossoverRate:null, _crossoverTipos:null, _crossoverCAC:null, _pesquisa:null, _sheet:null, _sheetLoading:false, _refData:null, _critAnalise:null, _refLoading:false, _revFunilLoading:false, _diag:null, _diagLoading:false, _gsSending:false, _directApi:null, _directLoading:false, _sessaoApi:null, _sessaoLoading:false, _rcApi:null, _rcLoading:false, _tfLeads:null, _tfLoading:false, _geralRev:null, _geralRevLoading:false, _resumo:null, _resumoLoading:null, _campCache:null, _contasBarradas:{}, _arqCache:null, _arqContas:null, _vendas:null, _funil:null, _funilLoading:false, _funilErro:null, _pitch:null, _pitchLoading:false, _pitchErro:null, _vsl:null, _vslLoading:false, _vslErro:null, _topAdsLoading:false, _topAdsProg:null, refreshing:false})); }catch(e){} }
+function saveState(){ try{ localStorage.setItem('mao_arnutra_state', JSON.stringify({...S, data:[], accounts:[], _rev:null, _comp:null, _exec:{}, _otim:null, _intraday:null, _funis:null, _topAds:null, _topPub:null, _crossover:null, _crossoverRate:null, _crossoverTipos:null, _crossoverCAC:null, _pesquisa:null, _sheet:null, _sheetLoading:false, _refData:null, _critAnalise:null, _refLoading:false, _revFunilLoading:false, _diag:null, _diagLoading:false, _gsSending:false, _directApi:null, _directLoading:false, _sessaoApi:null, _sessaoLoading:false, _rcApi:null, _rcLoading:false, _tfLeads:null, _tfLoading:false, _geralRev:null, _geralRevLoading:false, _resumo:null, _resumoLoading:null, _campCache:null, _contasBarradas:{}, _arqCache:null, _arqContas:null, _vendas:null, _funil:null, _funilLoading:false, _funilErro:null, _pitch:null, _pitchLoading:false, _pitchErro:null, _vsl:null, _vslLoading:false, _vslErro:null, _topAdsLoading:false, _topAdsProg:null, _pitchMeta:null, _pitchMetaLoading:false, _pitchMetaErro:null, _pitchMetaProg:null, _pitchMetaInicio:null, _pitchMetaFalta:null, _pitchMetaTotal:0, refreshing:false})); }catch(e){} }
 
 // Reaproveita tokens do monitor (mam_state) e da automação (maa_state)
 // A tela original puxava os tokens do monitor e da automação do IniciAmazon
@@ -1240,6 +1242,124 @@ function _progTopAds(i, n, nome){
   const el=document.getElementById('topads-prog');
   if(el) el.textContent = n ? ` ${i} de ${n} conta(s)` + (nome?' · '+nome:'') : '';
 }
+
+// ── Métricas do Meta pedindo pelos IDs que o VTurb já deu ───────────────────
+//
+// O caminho antigo era de trás para frente: varrer conta por conta pedindo
+// TODOS os anúncios do período e depois procurar, no meio deles, os que o
+// VTurb tinha citado. Isso é lento, bate no limite de chamadas e falha
+// inteiro quando uma conta demora.
+//
+// Mas o utm_content já entrega o ID do anúncio. Com o ID em mãos dá para
+// perguntar direto por ele, e a API de lote do Meta aceita 50 perguntas numa
+// requisição só. Cada resposta do lote vem com status próprio, então anúncio
+// que o token não alcança falha sozinho, sem derrubar o resto.
+//
+// Resultado: uma chamada para ~50 anúncios, em vez de uma varredura por conta.
+async function _insightsEmLote(ids, tok, aviso){
+  const _av = typeof aviso==='function' ? aviso : function(){};
+  const flds = INSIGHT_FIELDS+','+VIDEO_FIELDS+
+    ',ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,account_id,account_currency';
+  const tr = JSON.stringify(sheetWindow());
+  const achados = {};
+  for(let i=0;i<ids.length;i+=50){
+    const lote = ids.slice(i,i+50);
+    _av('perguntando por '+lote.length+' anúncio(s)'+(ids.length>50?' ('+(i+1)+'–'+(i+lote.length)+' de '+ids.length+')':''));
+    const batch = lote.map(id=>({method:'GET',
+      relative_url: id+'/insights?fields='+encodeURIComponent(flds)+
+                    '&time_range='+encodeURIComponent(tr)+'&limit=1'}));
+    const corpo = new URLSearchParams();
+    corpo.set('access_token', tok);
+    corpo.set('batch', JSON.stringify(batch));
+    corpo.set('include_headers','false');
+    let j;
+    try{
+      const ctrl=(typeof AbortController!=='undefined')?new AbortController():null;
+      const t=setTimeout(()=>{ try{ ctrl&&ctrl.abort(); }catch(e){} }, 45000);
+      try{ j=await (await fetch(GQL+'/', {method:'POST', body:corpo, signal:ctrl?ctrl.signal:undefined})).json(); }
+      finally{ clearTimeout(t); }
+    }catch(e){
+      _av((e&&e.name==='AbortError')?'o Meta não respondeu em 45s':'falhou: '+(e&&e.message||e));
+      continue;
+    }
+    if(j && j.error){ _av('erro do Meta: '+(j.error.message||j.error.code)); continue; }
+    if(!Array.isArray(j)) continue;
+    j.forEach((resp,k)=>{
+      if(!resp || resp.code!==200) return;
+      let d; try{ d=JSON.parse(resp.body); }catch(e){ return; }
+      // data vazio quer dizer "este token chegou no anúncio, ele só não teve
+      // entrega na janela". É diferente de não alcançar, e precisa sair da
+      // lista de faltantes para não ser perguntado a todos os outros tokens.
+      const linha = d && d.data && d.data[0];
+      achados[String(lote[k])] = linha || {__vazio:true};
+    });
+  }
+  return achados;
+}
+
+function _mapeiaAnuncio(r){
+  const vv=(f)=>{const a=r[f];return (a&&a.length)?(parseFloat(a[0].value)||0):0;};
+  return {
+    id:r.ad_id, name:r.ad_name||'(sem nome)', campaign_name:r.campaign_name,
+    adset_id:r.adset_id, adset_name:r.adset_name,
+    spend:parseFloat(r.spend)||0, impressions:parseInt(r.impressions)||0, clicks:parseInt(r.clicks)||0,
+    ctr:parseFloat(r.ctr)||0, cpm:parseFloat(r.cpm)||0, cpc:parseFloat(r.cpc)||0,
+    reach:parseInt(r.reach)||0, freq:parseFloat(r.frequency)||0,
+    v3:(()=>{const x=(r.actions||[]).find(a=>a.action_type==='video_view');return x?(parseFloat(x.value)||0):0;})(),
+    vPlays:vv('video_play_actions'), vThru:vv('video_thruplay_watched_actions'),
+    vP25:vv('video_p25_watched_actions'), vP50:vv('video_p50_watched_actions'),
+    vP75:vv('video_p75_watched_actions'), vP100:vv('video_p100_watched_actions'),
+    vAvgT:vv('video_avg_time_watched_actions'),
+    lpv:_actVal(r.actions,['landing_page_view']),
+    cLpv:_actVal(r.cost_per_action_type,['landing_page_view']),
+    ic:_actVal(r.actions,['initiate_checkout','offsite_conversion.fb_pixel_initiate_checkout']),
+    cIc:_actVal(r.cost_per_action_type,['initiate_checkout','offsite_conversion.fb_pixel_initiate_checkout']),
+    _accountId:r.account_id, _accountName:(S.accounts||[]).find(a=>String(a.id)==='act_'+r.account_id)?.name || r.account_id,
+    _currency:r.account_currency||'USD'
+  };
+}
+
+// Pede ao Meta só os anúncios que o VTurb citou. Vai testando os tokens até
+// que todos os IDs tenham dono: um token só costuma alcançar parte das contas.
+async function carregarMetaDosAds(){
+  if(S._pitchMetaLoading && S._pitchMetaInicio && (Date.now()-S._pitchMetaInicio)<180000) return;
+  const ids=Object.keys((S._pitch&&S._pitch.porAd)||{}).filter(x=>/^\d+$/.test(x));
+  if(!ids.length) return;
+  S._pitchMetaLoading=true; S._pitchMetaInicio=Date.now(); S._pitchMetaErro=null; render();
+  const prog=(txt)=>{ S._pitchMetaProg=txt; const el=document.getElementById('topads-prog'); if(el) el.textContent=' '+txt; };
+  try{
+    const mapa={}, brutos={}, resolvidos={}; let faltam=ids.slice();
+    const toks=(S.tokens||[]);
+    if(!toks.length) throw new Error('Nenhum token salvo nesta tela.');
+    for(let i=0;i<toks.length && faltam.length;i++){
+      const tk=toks[i];
+      const nome=tk.name||('token '+(i+1));
+      prog(nome+': '+faltam.length+' anúncio(s) faltando');
+      const achados=await _insightsEmLote(faltam, tk.token, txt=>prog(nome+' · '+txt));
+      Object.keys(achados).forEach(id=>{
+        resolvidos[id]=true;
+        if(achados[id].__vazio) return;
+        brutos[id]=achados[id]; mapa[id]=_mapeiaAnuncio(achados[id]);
+      });
+      faltam=faltam.filter(id=>!resolvidos[id]);
+    }
+    S._pitchMeta=mapa;
+    S._pitchMetaFalta=faltam;
+    S._pitchMetaTotal=ids.length;
+
+    // A receita por anúncio sai do MESMO payload (actions e action_values já
+    // vieram), então a coluna Compras preenche junto, sem chamada a mais.
+    S._rev=S._rev||{byCampaign:{},byAdset:{},byAd:{},faixaAd:{},offsite:{front:0,total:0,receita:0},funnelTotal:{front:0,total:0,receita:0}};
+    S._rev.byAd=S._rev.byAd||{};
+    if(fonteAtiva()!=='hw'){
+      Object.keys(brutos).forEach(id=>{
+        S._rev.byAd[id]=pixelVenda(brutos[id], (brutos[id].account_currency)||'USD');
+      });
+    }
+  }catch(e){ S._pitchMetaErro=(e&&e.message)||String(e); }
+  S._pitchMetaLoading=false; S._pitchMetaInicio=null; S._pitchMetaProg=null; render();
+}
+
 async function fetchTopAds(){
   // Trava com hora: se a varredura anterior morreu no meio (token revogado,
   // aba em segundo plano, rede caindo), a flag não pode prender a próxima
@@ -1301,6 +1421,7 @@ async function fetchTopAds(){
   }catch(e){ S._topAds=[]; S._topAdsMeta={ok:0,err:0,errNames:[],total:0}; }
   S._topAdsLoading=false; S._topAdsInicio=null; S._topAdsProg=null; render();
 }
+function recarregarMetaDosAds(){ S._pitchMeta=null; S._pitchMetaErro=null; S._pitchMetaInicio=null; carregarMetaDosAds(); }
 function reloadTopAds(){ S._topAds=null; S._refData=null; loadTopAds(); }
 function setTopAdsSort(v){ S.topAdsSort=v||'roas'; saveState(); render(); }
 function setAdSearch(v){ S._adSearch=v||''; render(); const el=document.querySelector('[data-adsearch]'); if(el){el.focus();el.selectionStart=el.selectionEnd=el.value.length;} }
@@ -4304,7 +4425,7 @@ async function playersComTrafego(ini, fim){
 // custo por pessoa que chegou no pitch, que é a métrica que separa criativo
 // que traz curioso de criativo que traz comprador.
 function setPitchLimite(v){ S.pitchLimite=parseInt(v)||0; saveState(); render(); }
-function recarregarPitch(){ S._pitch=null; S._pitchErro=null; carregarPitchPorAnuncio(); }
+function recarregarPitch(){ S._pitchMeta=null; S._pitchMetaErro=null; S._pitchMetaInicio=null; S._pitch=null; S._pitchErro=null; carregarPitchPorAnuncio(); }
 
 async function carregarPitchPorAnuncio(){
   if(S._pitchLoading) return;
@@ -4380,7 +4501,13 @@ function renderPitchPorAnuncio(A){
   // gasto e nome vêm do Meta, do mesmo carregamento que a tela de criativos usa
   const usd=arUsd();
   const metaPorAd={};
-  (S._topAds||[]).forEach(a=>{
+  // Prefere o que foi pedido pelos IDs que o VTurb deu. A varredura conta a
+  // conta continua existindo para a tela de criativos, mas aqui ela não é
+  // mais necessária: o utm_content já diz exatamente quais anúncios perguntar.
+  const fonteAds = Object.keys(S._pitchMeta||{}).length
+    ? Object.values(S._pitchMeta)
+    : (S._topAds||[]);
+  fonteAds.forEach(a=>{
     const brl=((a._currency||'USD')==='USD')?(a.spend||0)*usd:(a.spend||0);
     const emBrl=v=>((a._currency||'USD')==='USD')?(v||0)*usd:(v||0);
     metaPorAd[String(a.id)]={nome:a.name, campanha:a.campaign_name, gasto:brl,
@@ -4388,7 +4515,7 @@ function renderPitchPorAnuncio(A){
       cpc:emBrl(a.cpc), cpm:emBrl(a.cpm),
       lpv:a.lpv||0, cLpv:emBrl(a.cLpv), ic:a.ic||0, cIc:emBrl(a.cIc)};
   });
-  const temMeta=!!(S._topAds||[]).length;
+  const temMeta=!!fonteAds.length;
 
   const linhas=ids.map(id=>{
     const v=P.porAd[id], m=metaPorAd[id]||{};
@@ -4420,10 +4547,17 @@ function renderPitchPorAnuncio(A){
   // O nome e o gasto vêm do Meta, no mesmo carregamento que a tela de criativos
   // usa. Antes dependia de um clique e a tabela ficava só com id e traço; agora
   // pede sozinho na primeira vez.
-  if(!temMeta && !S._topAdsLoading) setTimeout(loadTopAds, 0);
+  if(!temMeta && !S._pitchMetaLoading) setTimeout(carregarMetaDosAds, 0);
   const semMeta = !temMeta ? `<div class="mini" style="margin-bottom:8px;color:#b08900">
-      ${S._topAdsLoading ? '<span class="loading"></span> Buscando nome e gasto de cada anúncio no Meta…<span id="topads-prog">'+(S._topAdsProg?` ${S._topAdsProg.i} de ${S._topAdsProg.n} conta(s)`:'')+'</span>'
-        : (()=>{ const m=S._topAdsMeta||{};
+      ${S._pitchMetaLoading ? '<span class="loading"></span> Perguntando ao Meta pelos IDs que o VTurb deu…<span id="topads-prog">'+(S._pitchMetaProg?' '+esc(S._pitchMetaProg):'')+'</span>'
+        : (()=>{ if(S._pitchMetaErro) return `Não consegui ler o Meta: <b>${esc(S._pitchMetaErro)}</b>
+              <button class="btn btn-gray btn-sm" onclick="recarregarMetaDosAds()">Tentar de novo</button>`;
+            if(S._pitchMetaTotal) return `Perguntei ao Meta por ${S._pitchMetaTotal} anúncio(s) e nenhum voltou com gasto no período.
+              ${(S._pitchMetaFalta||[]).length
+                ? `<b>${(S._pitchMetaFalta||[]).length}</b> deles nenhum token salvo alcança: falta o token da BM dona dessas contas.`
+                : 'Todos foram alcançados, então é mesmo ausência de entrega na janela escolhida. Experimente aumentar o período.'}
+              <button class="btn btn-gray btn-sm" onclick="recarregarMetaDosAds()">Tentar de novo</button>`;
+            const m=S._topAdsMeta||{};
             // Dizer só "ainda sem os dados" não ajuda ninguém: ou as contas
             // responderam e não tinham anúncio no período, ou deram erro. São
             // problemas diferentes e cada um pede uma ação diferente.
