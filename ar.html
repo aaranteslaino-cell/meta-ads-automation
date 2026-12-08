@@ -1353,6 +1353,12 @@ function _revDosBrutos(brutos){
   });
 }
 
+function _contaDoInsight(r){
+  const id=String(r.account_id||'');
+  if(!id) return null;
+  return (S.accounts||[]).find(a=>String(a.id)==='act_'+id || String(a.id)===id) || null;
+}
+
 function _mapeiaAnuncio(r){
   const vv=(f)=>{const a=r[f];return (a&&a.length)?(parseFloat(a[0].value)||0):0;};
   return {
@@ -1370,8 +1376,12 @@ function _mapeiaAnuncio(r){
     cLpv:_actVal(r.cost_per_action_type,['landing_page_view']),
     ic:_actVal(r.actions,['initiate_checkout','offsite_conversion.fb_pixel_initiate_checkout']),
     cIc:_actVal(r.cost_per_action_type,['initiate_checkout','offsite_conversion.fb_pixel_initiate_checkout']),
-    _accountId:r.account_id, _accountName:(S.accounts||[]).find(a=>String(a.id)==='act_'+r.account_id)?.name || r.account_id,
-    _currency:r.account_currency||'USD'
+    _accountId:r.account_id,
+    _accountName:_contaDoInsight(r)?.name || r.account_id,
+    // A moeda decide se o número é multiplicado por 5,40. Chutar 'USD' numa
+    // conta em real inflaria gasto, CPC e CPM em cinco vezes e meia, então a
+    // conta conhecida manda, e account_currency do payload é só o reserva.
+    _currency:(_contaDoInsight(r)||{}).currency || r.account_currency || 'USD'
   };
 }
 
@@ -4560,8 +4570,10 @@ function _errosDoMeta(){
 }
 
 function renderPitchPorAnuncio(A){
+  const _jan=sheetWindow();
   const cab=`<h2>🎯 Quem chega no pitch, por anúncio
-    <span class="mini" style="text-transform:none">VTurb cruzado com o gasto do Meta · ${A.days} dia(s)</span>
+    <span class="mini" style="text-transform:none">VTurb cruzado com o gasto do Meta · ${A.days} dia(s)
+      · janela pedida ao Meta: ${esc(_jan.since)} a ${esc(_jan.until)}</span>
     <button class="btn btn-gray btn-sm" style="float:right;padding:4px 10px" onclick="recarregarPitch()">↻ Atualizar</button></h2>`;
 
   if(S._pitchLoading) return `<div class="card">${cab}<div class="empty"><span class="loading"></span> Perguntando ao VTurb, anúncio por anúncio…</div></div>`;
@@ -4613,7 +4625,8 @@ function renderPitchPorAnuncio(A){
       p25pct: base? v.p25/base*100 : null,
       p50pct: base? v.p50/base*100 : null,
       custoPlay: (m.gasto && v.plays) ? m.gasto/v.plays : null,
-      custoPitch: (m.gasto && v.pitch) ? m.gasto/v.pitch : null };
+      custoPitch: (m.gasto && v.pitch) ? m.gasto/v.pitch : null,
+      cpa: (m.gasto && venda.front) ? m.gasto/venda.front : null };
   });
 
   // Ordenação por coluna. Coluna vazia (anúncio que o Meta não devolveu, taxa
@@ -4697,14 +4710,16 @@ function renderPitchPorAnuncio(A){
     ${aviso}${semMeta}
     <div style="overflow-x:auto"><table class="tab-compacta"><thead><tr>
       ${cab2('nome','Anúncio','text-align:left')}
-      ${cab2('gasto','Gasto')}${cab2('impressoes','Impr.')}${cab2('cliques','Cliques')}
-      ${cab2('ctr','CTR')}${cab2('cpc','CPC')}${cab2('cpm','CPM')}
+      ${cab2('gasto','Gasto')}
+      ${cab2('impressoes','Impr.')}${cab2('cpm','CPM')}
+      ${cab2('cliques','Cliques')}${cab2('ctr','CTR')}${cab2('cpc','CPC')}
       ${cab2('lpv','Page view')}${cab2('cLpv','Custo/PV')}
-      ${cab2('views','Views','border-left:2px solid #e0d8f5')}${cab2('plays','Plays')}${cab2('taxaPlay','Play rate')}
+      ${cab2('views','Views','border-left:2px solid #e0d8f5')}
+      ${cab2('plays','Plays')}${cab2('taxaPlay','Play rate')}${cab2('custoPlay','Custo/play')}
       ${cab2('min1','1 min')}${cab2('p25','25%')}${cab2('p50','50%')}
-      ${cab2('pitch','Pitch')}${cab2('taxaPitch','Taxa de pitch')}
+      ${cab2('pitch','Pitch')}${cab2('taxaPitch','Taxa de pitch')}${cab2('custoPitch','Custo/pitch')}
       ${cab2('ic','IC','border-left:2px solid #e0d8f5')}${cab2('cIc','CIC')}
-      ${cab2('compras','Compras')}${cab2('custoPlay','Custo/play')}${cab2('custoPitch','Custo/pitch')}
+      ${cab2('compras','Compras')}${cab2('cpa','Custo/compra')}
     </tr></thead><tbody>
     ${mostrar.map(l=>{
       const marco=(n,pct)=>`<td class="num">${fmtNum(n)}${pct!=null?`<div class="mini" style="text-transform:none;opacity:.6">${pct>=10?pct.toFixed(0):pct.toFixed(1)}%</div>`:''}</td>`;
@@ -4715,46 +4730,62 @@ function renderPitchPorAnuncio(A){
         <div class="mini" style="text-transform:none;opacity:.45;user-select:all;white-space:nowrap;font-variant-numeric:tabular-nums">ID ${esc(l.id)}</div></td>
       <td class="num">${l.gasto?fmtMoney0(l.gasto):'—'}</td>
       <td class="num">${l.impressoes?fmtNum(l.impressoes):'—'}</td>
+      <td class="num">${l.cpm?fmtMoney0(l.cpm):'—'}</td>
       <td class="num">${l.cliques?fmtNum(l.cliques):'—'}</td>
       <td class="num">${l.ctr?l.ctr.toFixed(2)+'%':'—'}</td>
       <td class="num">${l.cpc?fmtMoney(l.cpc):'—'}</td>
-      <td class="num">${l.cpm?fmtMoney0(l.cpm):'—'}</td>
       <td class="num">${l.lpv?fmtNum(l.lpv):'—'}</td>
       <td class="num">${l.cLpv?fmtMoney(l.cLpv):'—'}</td>
       <td class="num" style="border-left:2px solid #e0d8f5">${fmtNum(l.views)}</td>
       <td class="num">${fmtNum(l.plays)}</td>
       <td class="num">${l.taxaPlay!=null?l.taxaPlay.toFixed(0)+'%':'—'}</td>
+      <td class="num">${l.custoPlay!=null?fmtMoney(l.custoPlay):'—'}</td>
       ${marco(l.min1, l.pMin1)}
       ${marco(l.p25, l.p25pct)}
       ${marco(l.p50, l.p50pct)}
       <td class="num"><b style="color:${l.pitch>0?'#137333':'#888'}">${fmtNum(l.pitch)}</b></td>
       <td class="num">${l.taxaPitch!=null?(l.taxaPitch>=10?l.taxaPitch.toFixed(0):l.taxaPitch.toFixed(1))+'%':'—'}</td>
+      <td class="num" style="font-weight:700">${l.custoPitch!=null?fmtMoney0(l.custoPitch):'—'}</td>
       <td class="num" style="border-left:2px solid #e0d8f5">${l.ic?fmtNum(l.ic):'—'}</td>
       <td class="num">${l.cIc?fmtMoney0(l.cIc):'—'}</td>
       <td class="num"><b style="color:${l.compras>0?'#137333':'#888'}">${fmtNum(l.compras)}</b></td>
-      <td class="num">${l.custoPlay!=null?fmtMoney(l.custoPlay):'—'}</td>
-      <td class="num" style="font-weight:700">${l.custoPitch!=null?fmtMoney0(l.custoPitch):'—'}</td>
+      <td class="num" style="font-weight:700">${l.cpa!=null?fmtMoney0(l.cpa):'—'}</td>
     </tr>`;}).join('')}
     </tbody><tfoot><tr style="border-top:2px solid #7b2ff7;font-weight:700">
+      ${(()=>{
+        // Os totais de custo saem da divisão dos totais, não da média das
+        // linhas: média de média mente quando os gastos são diferentes.
+        const T=f=>linhas.reduce((s,l)=>s+(Number(l[f])||0),0);
+        const tG=T('gasto'), tI=T('impressoes'), tC=T('cliques'), tL=T('lpv'),
+              tV=T('views'), tP=T('plays'), tIC=T('ic'), tCo=T('compras');
+        const d=(a,b)=>b?a/b:null;
+        const m0=x=>x!=null?fmtMoney0(x):'';
+        const m2=x=>x!=null?fmtMoney(x):'';
+        return `
       <td>TOTAL (${linhas.length} anúncio(s))</td>
-      <td class="num">${fmtMoney0(linhas.reduce((s,l)=>s+l.gasto,0))}</td>
-      <td class="num">${fmtNum(linhas.reduce((s,l)=>s+l.impressoes,0))}</td>
-      <td class="num">${fmtNum(linhas.reduce((s,l)=>s+l.cliques,0))}</td>
-      <td class="num"></td><td class="num"></td><td class="num"></td>
-      <td class="num">${fmtNum(linhas.reduce((s,l)=>s+l.lpv,0))}</td>
-      <td class="num"></td>
-      <td class="num" style="border-left:2px solid #e0d8f5">${fmtNum(linhas.reduce((s,l)=>s+l.views,0))}</td>
-      <td class="num">${fmtNum(linhas.reduce((s,l)=>s+l.plays,0))}</td>
-      <td class="num"></td>
-      <td class="num">${fmtNum(linhas.reduce((s,l)=>s+l.min1,0))}</td>
-      <td class="num">${fmtNum(linhas.reduce((s,l)=>s+l.p25,0))}</td>
-      <td class="num">${fmtNum(linhas.reduce((s,l)=>s+l.p50,0))}</td>
+      <td class="num">${fmtMoney0(tG)}</td>
+      <td class="num">${fmtNum(tI)}</td>
+      <td class="num">${m0(d(tG*1000,tI))}</td>
+      <td class="num">${fmtNum(tC)}</td>
+      <td class="num">${tI?(tC/tI*100).toFixed(2)+'%':''}</td>
+      <td class="num">${m2(d(tG,tC))}</td>
+      <td class="num">${fmtNum(tL)}</td>
+      <td class="num">${m2(d(tG,tL))}</td>
+      <td class="num" style="border-left:2px solid #e0d8f5">${fmtNum(tV)}</td>
+      <td class="num">${fmtNum(tP)}</td>
+      <td class="num">${tV?(tP/tV*100).toFixed(0)+'%':''}</td>
+      <td class="num">${m2(d(tG,tP))}</td>
+      <td class="num">${fmtNum(T('min1'))}</td>
+      <td class="num">${fmtNum(T('p25'))}</td>
+      <td class="num">${fmtNum(T('p50'))}</td>
       <td class="num">${fmtNum(totPitch)}</td>
-      <td class="num"></td>
-      <td class="num" style="border-left:2px solid #e0d8f5">${fmtNum(linhas.reduce((s,l)=>s+l.ic,0))}</td>
-      <td class="num"></td>
-      <td class="num">${fmtNum(linhas.reduce((s,l)=>s+l.compras,0))}</td>
-      <td class="num"></td><td class="num"></td>
+      <td class="num">${tP?(totPitch/tP*100).toFixed(1)+'%':''}</td>
+      <td class="num">${m0(d(tG,totPitch))}</td>
+      <td class="num" style="border-left:2px solid #e0d8f5">${fmtNum(tIC)}</td>
+      <td class="num">${m0(d(tG,tIC))}</td>
+      <td class="num">${fmtNum(tCo)}</td>
+      <td class="num">${m0(d(tG,tCo))}</td>`;
+      })()}
     </tr></tfoot></table></div>
     ${linhas.length>lim?`<div class="mini" style="margin-top:6px">Mostrando ${lim} de ${linhas.length}.
       <a href="#" onclick="setPitchLimite(${linhas.length});return false">ver todos</a></div>`:''}
