@@ -269,6 +269,7 @@ S._vsl = null; S._vslLoading = false; S._vslErro = null;
 S._topAdsLoading = false; S._topAdsProg = null;
 S._pitchMeta = null; S._pitchMetaLoading = false; S._pitchMetaErro = null;
 S._pitchMetaProg = null; S._pitchMetaInicio = null; S._pitchMetaFalta = null; S._pitchMetaTotal = 0;
+S._pitchMetaErros = null;
 // Só existe um funil aqui. A checagem contra FUNNELS evita a tela em branco
 // caso sobre no navegador um funil de uma versão anterior deste arquivo.
 if(!S.funnel || !FUNNELS.some(f=>f.key===S.funnel)) S.funnel='ARNUTRA';
@@ -342,7 +343,7 @@ S._pesquisa = null;       // painel da pesquisa de onboarding cruzada com compra
 S._pesquisaLoading = false;
 
 function loadState(){ try{ return JSON.parse(localStorage.getItem('mao_arnutra_state')); }catch(e){ return null; } }
-function saveState(){ try{ localStorage.setItem('mao_arnutra_state', JSON.stringify({...S, data:[], accounts:[], _rev:null, _comp:null, _exec:{}, _otim:null, _intraday:null, _funis:null, _topAds:null, _topPub:null, _crossover:null, _crossoverRate:null, _crossoverTipos:null, _crossoverCAC:null, _pesquisa:null, _sheet:null, _sheetLoading:false, _refData:null, _critAnalise:null, _refLoading:false, _revFunilLoading:false, _diag:null, _diagLoading:false, _gsSending:false, _directApi:null, _directLoading:false, _sessaoApi:null, _sessaoLoading:false, _rcApi:null, _rcLoading:false, _tfLeads:null, _tfLoading:false, _geralRev:null, _geralRevLoading:false, _resumo:null, _resumoLoading:null, _campCache:null, _contasBarradas:{}, _arqCache:null, _arqContas:null, _vendas:null, _funil:null, _funilLoading:false, _funilErro:null, _pitch:null, _pitchLoading:false, _pitchErro:null, _vsl:null, _vslLoading:false, _vslErro:null, _topAdsLoading:false, _topAdsProg:null, _pitchMeta:null, _pitchMetaLoading:false, _pitchMetaErro:null, _pitchMetaProg:null, _pitchMetaInicio:null, _pitchMetaFalta:null, _pitchMetaTotal:0, refreshing:false})); }catch(e){} }
+function saveState(){ try{ localStorage.setItem('mao_arnutra_state', JSON.stringify({...S, data:[], accounts:[], _rev:null, _comp:null, _exec:{}, _otim:null, _intraday:null, _funis:null, _topAds:null, _topPub:null, _crossover:null, _crossoverRate:null, _crossoverTipos:null, _crossoverCAC:null, _pesquisa:null, _sheet:null, _sheetLoading:false, _refData:null, _critAnalise:null, _refLoading:false, _revFunilLoading:false, _diag:null, _diagLoading:false, _gsSending:false, _directApi:null, _directLoading:false, _sessaoApi:null, _sessaoLoading:false, _rcApi:null, _rcLoading:false, _tfLeads:null, _tfLoading:false, _geralRev:null, _geralRevLoading:false, _resumo:null, _resumoLoading:null, _campCache:null, _contasBarradas:{}, _arqCache:null, _arqContas:null, _vendas:null, _funil:null, _funilLoading:false, _funilErro:null, _pitch:null, _pitchLoading:false, _pitchErro:null, _vsl:null, _vslLoading:false, _vslErro:null, _topAdsLoading:false, _topAdsProg:null, _pitchMeta:null, _pitchMetaLoading:false, _pitchMetaErro:null, _pitchMetaProg:null, _pitchMetaInicio:null, _pitchMetaFalta:null, _pitchMetaTotal:0, _pitchMetaErros:null, refreshing:false})); }catch(e){} }
 
 // Reaproveita tokens do monitor (mam_state) e da automação (maa_state)
 // A tela original puxava os tokens do monitor e da automação do IniciAmazon
@@ -1261,9 +1262,10 @@ function _progTopAds(i, n, nome){
 // em segundos, e o que chega já é entregue (onLote), então a tabela preenche
 // aos poucos em vez de tudo ou nada.
 const LOTE_INSIGHTS = 8;
-async function _insightsEmLote(ids, tok, aviso, onLote){
+async function _insightsEmLote(ids, tok, aviso, onLote, onErro){
   const _av = typeof aviso==='function' ? aviso : function(){};
   const _ok = typeof onLote==='function' ? onLote : function(){};
+  const _erro = typeof onErro==='function' ? onErro : function(){};
   const flds = INSIGHT_FIELDS+','+VIDEO_FIELDS+
     ',ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,account_id,account_currency';
   const tr = JSON.stringify(sheetWindow());
@@ -1291,8 +1293,15 @@ async function _insightsEmLote(ids, tok, aviso, onLote){
     if(j && j.error){ _av('erro do Meta: '+(j.error.message||j.error.code)); continue; }
     if(!Array.isArray(j)) continue;
     j.forEach((resp,k)=>{
-      if(!resp || resp.code!==200) return;
-      let d; try{ d=JSON.parse(resp.body); }catch(e){ return; }
+      if(!resp || resp.code!==200){
+        // Pular em silêncio foi o que me deixou cego: a varredura andava, os
+        // lotes voltavam, e nada entrava na tabela sem nenhuma explicação.
+        let msg='HTTP '+((resp&&resp.code)||'sem resposta');
+        try{ const e=JSON.parse(resp.body); if(e&&e.error) msg='('+(e.error.code||'?')+') '+(e.error.message||''); }catch(_){}
+        _erro(msg, lote[k]);
+        return;
+      }
+      let d; try{ d=JSON.parse(resp.body); }catch(e){ _erro('resposta ilegível', lote[k]); return; }
       // data vazio quer dizer "este token chegou no anúncio, ele só não teve
       // entrega na janela". É diferente de não alcançar, e precisa sair da
       // lista de faltantes para não ser perguntado a todos os outros tokens.
@@ -1346,7 +1355,8 @@ async function carregarMetaDosAds(){
   S._pitchMetaLoading=true; S._pitchMetaInicio=Date.now(); S._pitchMetaErro=null; render();
   const prog=(txt)=>{ S._pitchMetaProg=txt; const el=document.getElementById('topads-prog'); if(el) el.textContent=' '+txt; };
   try{
-    const mapa={}, brutos={}, resolvidos={}; let faltam=ids.slice();
+    const mapa={}, brutos={}, resolvidos={}, erros={}; let faltam=ids.slice();
+    S._pitchMetaErros=erros;
     const toks=(S.tokens||[]);
     if(!toks.length) throw new Error('Nenhum token salvo nesta tela.');
     for(let i=0;i<toks.length && faltam.length;i++){
@@ -1362,7 +1372,8 @@ async function carregarMetaDosAds(){
       };
       const achados=await _insightsEmLote(faltam, tk.token,
         txt=>prog(nome+' · '+txt),
-        parcial=>{ absorve(parcial); S._pitchMeta=Object.assign({},mapa); _revDosBrutos(brutos); render(); });
+        parcial=>{ absorve(parcial); S._pitchMeta=Object.assign({},mapa); _revDosBrutos(brutos); render(); },
+        (msg,id)=>{ const k=nome+' | '+msg; erros[k]=(erros[k]||0)+1; S._pitchMetaErros=erros; });
       absorve(achados);
       faltam=faltam.filter(id=>!resolvidos[id]);
     }
@@ -4501,6 +4512,17 @@ async function carregarPitchPorAnuncio(){
   S._pitchLoading=false; render();
 }
 
+// Mostra, agrupado por mensagem, o que o Meta respondeu para os anúncios que
+// não vieram. É isso que diz se o problema é token sem acesso, ID que não
+// existe mais ou limite de chamadas.
+function _errosDoMeta(){
+  const e=S._pitchMetaErros||{};
+  const ks=Object.keys(e);
+  if(!ks.length) return '';
+  return '<div style="margin-top:4px">'+ks.slice(0,4).map(k=>
+    `<div>↳ <b>${esc(String(e[k]))}</b> anúncio(s): ${esc(k)}</div>`).join('')+'</div>';
+}
+
 function renderPitchPorAnuncio(A){
   const cab=`<h2>🎯 Quem chega no pitch, por anúncio
     <span class="mini" style="text-transform:none">VTurb cruzado com o gasto do Meta · ${A.days} dia(s)</span>
@@ -4570,13 +4592,17 @@ function renderPitchPorAnuncio(A){
   // A faixa continua enquanto o Meta responde, mesmo já tendo parte: a tabela
   // vai preenchendo lote a lote e o aviso diz quanto falta.
   const semMeta = (!temMeta || S._pitchMetaLoading) ? `<div class="mini" style="margin-bottom:8px;color:#b08900">
-      ${S._pitchMetaLoading ? '<span class="loading"></span> Perguntando ao Meta pelos IDs que o VTurb deu…<span id="topads-prog">'+(S._pitchMetaProg?' '+esc(S._pitchMetaProg):'')+'</span>'
+      ${S._pitchMetaLoading ? '<span class="loading"></span> Perguntando ao Meta pelos IDs que o VTurb deu…<span id="topads-prog">'+(S._pitchMetaProg?' '+esc(S._pitchMetaProg):'')+'</span>'+_errosDoMeta()
         : (()=>{ if(S._pitchMetaErro) return `Não consegui ler o Meta: <b>${esc(S._pitchMetaErro)}</b>
               <button class="btn btn-gray btn-sm" onclick="recarregarMetaDosAds()">Tentar de novo</button>`;
+            const e=_errosDoMeta();
             if(S._pitchMetaTotal) return `Perguntei ao Meta por ${S._pitchMetaTotal} anúncio(s) e nenhum voltou com gasto no período.
               ${(S._pitchMetaFalta||[]).length
-                ? `<b>${(S._pitchMetaFalta||[]).length}</b> deles nenhum token salvo alcança: falta o token da BM dona dessas contas.`
+                ? `<b>${(S._pitchMetaFalta||[]).length}</b> deles nenhum token salvo alcançou.`
                 : 'Todos foram alcançados, então é mesmo ausência de entrega na janela escolhida. Experimente aumentar o período.'}
+              ${e}
+              <button class="btn btn-gray btn-sm" onclick="recarregarMetaDosAds()">Tentar de novo</button>`;
+            if(e) return `O Meta recusou os pedidos.${e}
               <button class="btn btn-gray btn-sm" onclick="recarregarMetaDosAds()">Tentar de novo</button>`;
             const m=S._topAdsMeta||{};
             // Dizer só "ainda sem os dados" não ajuda ninguém: ou as contas
