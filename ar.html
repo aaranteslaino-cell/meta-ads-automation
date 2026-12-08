@@ -4651,8 +4651,9 @@ function renderPitchPorAnuncio(A){
       const marco=(n,pct)=>`<td class="num">${fmtNum(n)}${pct!=null?`<div class="mini" style="text-transform:none;opacity:.6">${pct>=10?pct.toFixed(0):pct.toFixed(1)}%</div>`:''}</td>`;
       return `<tr>
       <td style="text-align:left;max-width:300px;white-space:normal;word-break:break-word;line-height:1.35">
-        ${l.nome?esc(l.nome):`<span class="mini">anúncio ${esc(l.id)}</span>`}
-        ${l.campanha?`<div class="mini" style="text-transform:none;opacity:.6">${esc(l.campanha)}</div>`:''}</td>
+        ${l.nome?esc(l.nome):`<span class="mini">(nome não veio do Meta)</span>`}
+        ${l.campanha?`<div class="mini" style="text-transform:none;opacity:.6">${esc(l.campanha)}</div>`:''}
+        <div class="mini" style="text-transform:none;opacity:.45;user-select:all;font-variant-numeric:tabular-nums">ID ${esc(l.id)}</div></td>
       <td class="num">${l.gasto?fmtMoney0(l.gasto):'—'}</td>
       <td class="num">${l.impressoes?fmtNum(l.impressoes):'—'}</td>
       <td class="num">${l.cliques?fmtNum(l.cliques):'—'}</td>
