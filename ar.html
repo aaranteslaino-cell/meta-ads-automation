@@ -61,6 +61,114 @@ tr.total{background:#f3eefe;font-weight:700}
 .sublin-id{text-transform:none;color:#a8a8b4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 body.dark .sublin{color:#9fa0b0}
 body.dark .sublin-id{color:#7c7d8c}
+/* ── Modo noite: cores cravadas no style inline ───────────────────────
+   A tela nasceu clara e muitos blocos levam a cor dentro do próprio style,
+   fora do alcance de qualquer classe. Seletor de atributo alcança: casa o
+   texto exato do style e troca só aquele tom pelo par da mesma família.
+   Mais barato e mais seguro do que reescrever centenas de trechos. */
+body.dark [style*="background:#fff"]{background:#1b1b23 !important}
+body.dark [style*="background: #fff"]{background:#1b1b23 !important}
+body.dark [style*="background:#ffffff"]{background:#1b1b23 !important}
+body.dark [style*="background: #ffffff"]{background:#1b1b23 !important}
+body.dark [style*="background:#f0f2f5"]{background:#20202a !important}
+body.dark [style*="background: #f0f2f5"]{background:#20202a !important}
+body.dark [style*="background:#f7f8fa"]{background:#20202a !important}
+body.dark [style*="background: #f7f8fa"]{background:#20202a !important}
+body.dark [style*="background:#f3eefe"]{background:#2a2340 !important}
+body.dark [style*="background: #f3eefe"]{background:#2a2340 !important}
+body.dark [style*="background:#faf9ff"]{background:#22222c !important}
+body.dark [style*="background: #faf9ff"]{background:#22222c !important}
+body.dark [style*="background:#fbfaff"]{background:#20202b !important}
+body.dark [style*="background: #fbfaff"]{background:#20202b !important}
+body.dark [style*="background:#f5f3ff"]{background:#24203a !important}
+body.dark [style*="background: #f5f3ff"]{background:#24203a !important}
+body.dark [style*="background:#f2f2f6"]{background:#26262f !important}
+body.dark [style*="background: #f2f2f6"]{background:#26262f !important}
+body.dark [style*="background:#fff8e1"]{background:#3a2e12 !important}
+body.dark [style*="background: #fff8e1"]{background:#3a2e12 !important}
+body.dark [style*="background:#fff3cd"]{background:#3a2e12 !important}
+body.dark [style*="background: #fff3cd"]{background:#3a2e12 !important}
+body.dark [style*="background:#fffdf3"]{background:#302712 !important}
+body.dark [style*="background: #fffdf3"]{background:#302712 !important}
+body.dark [style*="background:#fff4d6"]{background:#3a2e12 !important}
+body.dark [style*="background: #fff4d6"]{background:#3a2e12 !important}
+body.dark [style*="background:#fef7e0"]{background:#3a2e12 !important}
+body.dark [style*="background: #fef7e0"]{background:#3a2e12 !important}
+body.dark [style*="background:#fef3e2"]{background:#3a2e12 !important}
+body.dark [style*="background: #fef3e2"]{background:#3a2e12 !important}
+body.dark [style*="background:#fdf3e0"]{background:#3a2e12 !important}
+body.dark [style*="background: #fdf3e0"]{background:#3a2e12 !important}
+body.dark [style*="background:#fdf0d5"]{background:#3a2e12 !important}
+body.dark [style*="background: #fdf0d5"]{background:#3a2e12 !important}
+body.dark [style*="background:#fff5f5"]{background:#331a1a !important}
+body.dark [style*="background: #fff5f5"]{background:#331a1a !important}
+body.dark [style*="background:#fce8e6"]{background:#3a1a18 !important}
+body.dark [style*="background: #fce8e6"]{background:#3a1a18 !important}
+body.dark [style*="background:#fdeeee"]{background:#3a1a18 !important}
+body.dark [style*="background: #fdeeee"]{background:#3a1a18 !important}
+body.dark [style*="background:#fdecea"]{background:#3a1a18 !important}
+body.dark [style*="background: #fdecea"]{background:#3a1a18 !important}
+body.dark [style*="background:#f2fbf4"]{background:#17301f !important}
+body.dark [style*="background: #f2fbf4"]{background:#17301f !important}
+body.dark [style*="background:#e8f5e9"]{background:#17301f !important}
+body.dark [style*="background: #e8f5e9"]{background:#17301f !important}
+body.dark [style*="background:#e4f5ea"]{background:#17301f !important}
+body.dark [style*="background: #e4f5ea"]{background:#17301f !important}
+body.dark [style*="background:#e8f0fe"]{background:#16263d !important}
+body.dark [style*="background: #e8f0fe"]{background:#16263d !important}
+body.dark [style*="background:#e1f5fe"]{background:#16263d !important}
+body.dark [style*="background: #e1f5fe"]{background:#16263d !important}
+body.dark [style*="color:#b08900"]{color:#e0a94a !important}
+body.dark [style*="color:#b26a00"]{color:#e0a94a !important}
+body.dark [style*="color:#a86b00"]{color:#e0a94a !important}
+body.dark [style*="color:#c47a00"]{color:#e0a94a !important}
+body.dark [style*="color:#664d03"]{color:#e9c87c !important}
+body.dark [style*="color:#8a6212"]{color:#e9c87c !important}
+body.dark [style*="color:#7a5c05"]{color:#e9c87c !important}
+body.dark [style*="color:#c5221f"]{color:#f0837a !important}
+body.dark [style*="color:#d32f2f"]{color:#f0837a !important}
+body.dark [style*="color:#8a1a16"]{color:#f6b3ad !important}
+body.dark [style*="color:#137333"]{color:#5fd88a !important}
+body.dark [style*="color:#5a2ca0"]{color:#b79bf0 !important}
+body.dark [style*="color:#5046e5"]{color:#9a94f5 !important}
+body.dark [style*="color:#0891b2"]{color:#5ec5dc !important}
+body.dark [style*="color:#65676b"]{color:#9a9aa6 !important}
+body.dark [style*="color:#1c1e21"]{color:#e6e6ec !important}
+body.dark [style*="color:#8a8a8a"]{color:#9a9aa6 !important}
+body.dark [style*="color:#444444"]{color:#d6d6de !important}
+body.dark [style*="color:#555555"]{color:#c3c3cf !important}
+body.dark [style*="color:#888888"]{color:#8e8e9c !important}
+body.dark [style*="color:#333333"]{color:#dcdce4 !important}
+/* Funil completo. Antes a barra, o trilho, os rótulos e as duas caixas de
+   aviso tinham cor cravada no style inline, toda ela pensada para fundo
+   branco. No modo noite o trilho virava uma faixa clara atrás de cada degrau
+   e o aviso vermelho ficava texto apagado sobre rosa. */
+.fun-lin{display:flex;align-items:center;gap:10px;margin:7px 0}
+.fun-rot{flex:0 0 150px;font-size:13px;text-align:right;line-height:1.25}
+.fun-rot .mini{color:#9a9aa6}
+body.dark .fun-rot .mini{color:#80808e}
+.fun-track{flex:1;min-width:0;background:#f2f2f6;border-radius:6px;height:26px;position:relative;overflow:hidden}
+body.dark .fun-track{background:#26262f}
+.fun-bar{height:100%;border-radius:6px;display:flex;align-items:center;padding-left:9px;box-sizing:border-box}
+/* O número ficava com mix-blend-mode:difference para servir aos dois fundos.
+   Em cima do roxo isso dava um verde-limão estranho. Agora, quando a barra é
+   larga, o número vai branco dentro dela; quando é curta, vai do lado de fora
+   na cor do texto normal. Sem truque de mistura. */
+.fun-num-in{font-size:12px;font-weight:700;color:#fff;white-space:nowrap}
+.fun-num-out{position:absolute;top:0;height:100%;display:flex;align-items:center;font-size:12px;font-weight:700;white-space:nowrap;color:#444}
+body.dark .fun-num-out{color:#d6d6de}
+.fun-conv{flex:0 0 92px;font-size:12px;text-align:right;font-weight:700;color:#555}
+body.dark .fun-conv{color:#c3c3cf}
+.fun-custo{flex:0 0 96px;font-size:12px;text-align:right;color:#888}
+body.dark .fun-custo{color:#8e8e9c}
+.fun-vazio{background:#d8d8e0}
+body.dark .fun-vazio{background:#3a3a46}
+.fun-aviso{margin-top:12px;padding:10px 12px;border-radius:6px;border-left:4px solid}
+.fun-aviso-ruim{background:#fdecea;border-left-color:#c5221f;color:#8a1a16}
+body.dark .fun-aviso-ruim{background:#3a1a18;border-left-color:#f0837a;color:#f6b3ad}
+.fun-aviso-furo{background:#fff3cd;border-left-color:#ffc107;color:#7a5c05}
+body.dark .fun-aviso-furo{background:#3a2e12;border-left-color:#e0a94a;color:#e9c87c}
+.fun-aviso b{color:inherit}
 .selo{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.3px;padding:1px 6px;border-radius:9px;white-space:nowrap}
 .selo-on{background:#e4f5ea;color:#137333}
 .selo-off{background:#ececed;color:#70707c}
@@ -5101,23 +5209,25 @@ function renderFunilCompleto(A){
     const conv = (p.tem && ant && ant.v>0) ? (p.v/ant.v*100) : null;
     const custo = (p.tem && p.v>0) ? T.spend/p.v : null;
     const ehPior = pior && pior.para===p.n;
-    const cor = !p.tem ? '#c9c9d2' : ehPior ? '#c5221f' : (i===passos.length-1 ? '#137333' : '#7b2ff7');
+    const cor = ehPior ? '#c5221f' : (i===passos.length-1 ? '#137333' : '#7b2ff7');
     if(p.tem) ant=p;
-    return `<div style="display:flex;align-items:center;gap:10px;margin:7px 0">
-      <div style="flex:0 0 150px;font-size:13px;text-align:right;line-height:1.25">
-        ${esc(p.n)} <span class="mini" style="opacity:.55">${p.fonte}</span>
-        ${p.taxa?`<div class="mini" style="opacity:.5;text-transform:none">${p.taxa}</div>`:''}</div>
-      <div style="flex:1;min-width:0;background:#f2f2f6;border-radius:6px;height:26px;position:relative">
-        <div style="width:${p.tem?larg(p.v).toFixed(1):0}%;height:100%;background:${cor};border-radius:6px;
-          ${ehPior?'box-shadow:0 0 0 2px #c5221f55':''}"></div>
-        <div style="position:absolute;inset:0;display:flex;align-items:center;padding-left:9px;
-          font-size:12px;font-weight:700;color:#fff;mix-blend-mode:difference">
-          ${p.tem?fmtNum(p.v):(p.semMedicao?'sem medição':'sem dado')}</div>
+    const pct = p.tem ? larg(p.v) : 0;
+    const texto = p.tem ? fmtNum(p.v) : (p.semMedicao?'sem medição':'sem dado');
+    // Barra curta não tem onde escrever dentro. Abaixo de 14% o número sai
+    // para o lado, senão vira texto cortado ou espremido contra a borda.
+    const dentro = p.tem && pct>=14;
+    return `<div class="fun-lin">
+      <div class="fun-rot">${esc(p.n)} <span class="mini">${p.fonte}</span>
+        ${p.taxa?`<div class="mini" style="text-transform:none">${p.taxa}</div>`:''}</div>
+      <div class="fun-track">
+        <div class="fun-bar${p.tem?'':' fun-vazio'}" style="width:${pct.toFixed(1)}%;${p.tem?`background:${cor};`:''}
+          ${ehPior?'box-shadow:inset 0 0 0 2px #ffffff55':''}">
+          ${dentro?`<span class="fun-num-in">${texto}</span>`:''}</div>
+        ${dentro?'':`<span class="fun-num-out" style="left:calc(${pct.toFixed(1)}% + 9px)">${texto}</span>`}
       </div>
-      <div style="flex:0 0 92px;font-size:12px;text-align:right;font-weight:700;color:${ehPior?'#c5221f':'#555'}">
+      <div class="fun-conv"${ehPior?' style="color:#c5221f"':''}>
         ${conv!=null?(conv>=10?conv.toFixed(0):conv.toFixed(1))+'%':'—'}</div>
-      <div style="flex:0 0 96px;font-size:12px;text-align:right;color:#888">
-        ${custo!=null?fmtMoney(custo):'—'}</div>
+      <div class="fun-custo">${custo!=null?fmtMoney(custo):'—'}</div>
     </div>`;
   }).join('');
 
@@ -5131,26 +5241,26 @@ function renderFunilCompleto(A){
       : '');
 
   const diagnostico = pior
-    ? `<div style="margin-top:12px;padding:10px 12px;background:#fdecea;border-left:4px solid #c5221f;border-radius:6px">
+    ? `<div class="fun-aviso fun-aviso-ruim">
         <b>Maior queda: ${esc(pior.de)} → ${esc(pior.para)}.</b>
         Passam só <b>${(pior.taxa*100)>=10?(pior.taxa*100).toFixed(0):(pior.taxa*100).toFixed(1)}%</b>,
         ou seja <b>${fmtNum(pior.perda)}</b> pessoa(s) somem aí. É o degrau que mais devolve dinheiro se for consertado.</div>`
     : '';
 
   return `<div class="card">${cab}
-    <div class="mini" style="text-transform:none;margin-bottom:10px;color:#888">
+    <div class="mini" style="text-transform:none;margin-bottom:10px;line-height:1.5">
       Largura em escala logarítmica, senão tudo depois do clique vira um fio.
       A coluna do meio é quantos <b>passaram do degrau anterior</b>; a da direita é o <b>custo por pessoa</b> naquele degrau.
       Cada número traz a fonte ao lado. <b>Meta e VTurb medem coisas diferentes no mesmo momento</b>, então toda vez que
       a leitura troca de fonte a passagem pode dar acima de 100% sem nada estar quebrado: é o caso de
       <b>chegou na página → deu play</b> e de <b>clicou no botão → iniciou checkout</b>.</div>
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px;font-size:11px;color:#888;text-transform:uppercase;letter-spacing:.3px">
+    <div class="fun-lin mini" style="margin-bottom:4px;letter-spacing:.3px">
       <div style="flex:0 0 150px"></div><div style="flex:1"></div>
       <div style="flex:0 0 92px;text-align:right">do anterior</div>
       <div style="flex:0 0 96px;text-align:right">custo</div>
     </div>
     ${linhas}
-    ${furos.length?`<div style="margin-top:10px;padding:10px 12px;background:#fff3cd;border-left:4px solid #ffc107;border-radius:6px">
+    ${furos.length?`<div class="fun-aviso fun-aviso-furo">
       <b>${furos.length===1?'Um degrau não está sendo medido':'Degraus não estão sendo medidos'}: ${furos.map(p=>esc(p.n)).join(', ')}.</b>
       <div class="mini" style="text-transform:none;margin-top:4px;line-height:1.6">
         Deu zero, mas um degrau mais abaixo tem gente, e isso é impossível: ninguém dá play sem estar na página,
