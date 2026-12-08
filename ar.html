@@ -1209,7 +1209,14 @@ async function fetchAdInsights(parentId, tokenId, campaignFilter){
 async function fetchTopAds(){
   if(S._topAdsLoading) return; S._topAdsLoading=true; render();
   try{
-    const accs=(S.accounts||[]);
+    // Varrer as 26 contas do token para achar anúncios de um produto que roda
+    // em 2 delas é o que fazia este carregamento demorar (há 800ms de espera
+    // por conta, mais as chamadas). Fico só nas contas que têm campanha do
+    // produto aberto; sem nenhuma identificada, caio para todas.
+    const contasDoProduto=new Set((S.data||[]).filter(r=>matchFunnel(r.name)).map(r=>r._accountId).filter(Boolean));
+    const accs=contasDoProduto.size
+      ? (S.accounts||[]).filter(a=>contasDoProduto.has(a.id))
+      : (S.accounts||[]);
     const f=currentFunnel();
     const campFilter=(S.view==='criativos')?(S.criativosFunnel&&S.criativosFunnel!=='ALL'?(FUNNELS.find(x=>x.key===S.criativosFunnel)||{}).match||'':''):f.match||'';
     const allAds=[]; let okCount=0, errCount=0, errNames=[];
@@ -1227,6 +1234,12 @@ async function fetchTopAds(){
           vP25:vv(r,'video_p25_watched_actions'), vP50:vv(r,'video_p50_watched_actions'),
           vP75:vv(r,'video_p75_watched_actions'), vP100:vv(r,'video_p100_watched_actions'),
           vAvgT:vv(r,'video_avg_time_watched_actions'),
+          // Estavam sendo buscadas e jogadas fora: o pedido já traz actions e
+          // cost_per_action_type, e o card por anúncio precisa delas.
+          lpv:_actVal(r.actions,['landing_page_view']),
+          cLpv:_actVal(r.cost_per_action_type,['landing_page_view']),
+          ic:_actVal(r.actions,['initiate_checkout','offsite_conversion.fb_pixel_initiate_checkout']),
+          cIc:_actVal(r.cost_per_action_type,['initiate_checkout','offsite_conversion.fb_pixel_initiate_checkout']),
           _accountName:acc.name, _currency:acc.currency, _tokenId:acc._tokenId
         })).filter(o=>(o.spend||0)>0);
         allAds.push(...mapped); okCount++;
@@ -4286,16 +4299,22 @@ function renderPitchPorAnuncio(A){
   const metaPorAd={};
   (S._topAds||[]).forEach(a=>{
     const brl=((a._currency||'USD')==='USD')?(a.spend||0)*usd:(a.spend||0);
-    const cpcBrl=((a._currency||'USD')==='USD')?(a.cpc||0)*usd:(a.cpc||0);
-    metaPorAd[String(a.id)]={nome:a.name, campanha:a.campaign_name, gasto:brl, ctr:a.ctr||0, cpc:cpcBrl};
+    const emBrl=v=>((a._currency||'USD')==='USD')?(v||0)*usd:(v||0);
+    metaPorAd[String(a.id)]={nome:a.name, campanha:a.campaign_name, gasto:brl,
+      impressoes:a.impressions||0, cliques:a.clicks||0, ctr:a.ctr||0,
+      cpc:emBrl(a.cpc), cpm:emBrl(a.cpm),
+      lpv:a.lpv||0, cLpv:emBrl(a.cLpv), ic:a.ic||0, cIc:emBrl(a.cIc)};
   });
   const temMeta=!!(S._topAds||[]).length;
 
   const linhas=ids.map(id=>{
     const v=P.porAd[id], m=metaPorAd[id]||{};
     const base = v.curva || v.plays || 0;   // base da curva para as porcentagens
+    const venda=((S._rev&&S._rev.byAd)||{})[String(id)]||{};
     return { id, ...v, nome:m.nome||null, campanha:m.campanha||null, gasto:m.gasto||0,
-      ctr:m.ctr, cpc:m.cpc,
+      impressoes:m.impressoes||0, cliques:m.cliques||0, ctr:m.ctr, cpc:m.cpc, cpm:m.cpm,
+      lpv:m.lpv||0, cLpv:m.cLpv, ic:m.ic||0, cIc:m.cIc,
+      compras:venda.front||0, receita:venda.receita||0,
       taxaPlay: v.views? v.plays/v.views*100 : null,
       taxaPitch: base? v.pitch/base*100 : null,
       pMin1: base? v.min1/base*100 : null,
@@ -4334,19 +4353,30 @@ function renderPitchPorAnuncio(A){
     ${aviso}${semMeta}
     <div style="overflow-x:auto"><table style="font-size:13px"><thead><tr>
       <th style="text-align:left">Anúncio</th>
-      <th class="num">Views</th><th class="num">Plays</th><th class="num">Play rate</th>
+      <th class="num">Gasto</th><th class="num">Impr.</th><th class="num">Cliques</th>
+      <th class="num">CTR</th><th class="num">CPC</th><th class="num">CPM</th>
+      <th class="num">Page view</th><th class="num">Custo/PV</th>
+      <th class="num" style="border-left:2px solid #e0d8f5">Views</th><th class="num">Plays</th><th class="num">Play rate</th>
       <th class="num">1 min</th><th class="num">25%</th><th class="num">50%</th>
       <th class="num">Pitch</th><th class="num">Taxa de pitch</th>
-      <th class="num">Custo por play</th><th class="num">Custo por pitch</th>
+      <th class="num" style="border-left:2px solid #e0d8f5">IC</th><th class="num">CIC</th>
+      <th class="num">Compras</th><th class="num">Custo/play</th><th class="num">Custo/pitch</th>
     </tr></thead><tbody>
     ${mostrar.map(l=>{
       const marco=(n,pct)=>`<td class="num">${fmtNum(n)}${pct!=null?`<div class="mini" style="text-transform:none;opacity:.6">${pct>=10?pct.toFixed(0):pct.toFixed(1)}%</div>`:''}</td>`;
       return `<tr>
       <td style="text-align:left;max-width:300px;white-space:normal;word-break:break-word;line-height:1.35">
         ${l.nome?esc(l.nome):`<span class="mini">anúncio ${esc(l.id)}</span>`}
-        ${l.campanha?`<div class="mini" style="text-transform:none;opacity:.6">${esc(l.campanha)}</div>`:''}
-        ${(l.gasto||l.ctr)?`<div class="mini" style="text-transform:none;opacity:.6">${l.gasto?fmtMoney0(l.gasto):'—'}${l.ctr?' · CTR '+l.ctr.toFixed(2)+'%':''}${l.cpc?' · CPC '+fmtMoney(l.cpc):''}</div>`:''}</td>
-      <td class="num">${fmtNum(l.views)}</td>
+        ${l.campanha?`<div class="mini" style="text-transform:none;opacity:.6">${esc(l.campanha)}</div>`:''}</td>
+      <td class="num">${l.gasto?fmtMoney0(l.gasto):'—'}</td>
+      <td class="num">${l.impressoes?fmtNum(l.impressoes):'—'}</td>
+      <td class="num">${l.cliques?fmtNum(l.cliques):'—'}</td>
+      <td class="num">${l.ctr?l.ctr.toFixed(2)+'%':'—'}</td>
+      <td class="num">${l.cpc?fmtMoney(l.cpc):'—'}</td>
+      <td class="num">${l.cpm?fmtMoney0(l.cpm):'—'}</td>
+      <td class="num">${l.lpv?fmtNum(l.lpv):'—'}</td>
+      <td class="num">${l.cLpv?fmtMoney(l.cLpv):'—'}</td>
+      <td class="num" style="border-left:2px solid #e0d8f5">${fmtNum(l.views)}</td>
       <td class="num">${fmtNum(l.plays)}</td>
       <td class="num">${l.taxaPlay!=null?l.taxaPlay.toFixed(0)+'%':'—'}</td>
       ${marco(l.min1, l.pMin1)}
@@ -4354,19 +4384,32 @@ function renderPitchPorAnuncio(A){
       ${marco(l.p50, l.p50pct)}
       <td class="num"><b style="color:${l.pitch>0?'#137333':'#888'}">${fmtNum(l.pitch)}</b></td>
       <td class="num">${l.taxaPitch!=null?(l.taxaPitch>=10?l.taxaPitch.toFixed(0):l.taxaPitch.toFixed(1))+'%':'—'}</td>
+      <td class="num" style="border-left:2px solid #e0d8f5">${l.ic?fmtNum(l.ic):'—'}</td>
+      <td class="num">${l.cIc?fmtMoney0(l.cIc):'—'}</td>
+      <td class="num"><b style="color:${l.compras>0?'#137333':'#888'}">${fmtNum(l.compras)}</b></td>
       <td class="num">${l.custoPlay!=null?fmtMoney(l.custoPlay):'—'}</td>
       <td class="num" style="font-weight:700">${l.custoPitch!=null?fmtMoney0(l.custoPitch):'—'}</td>
     </tr>`;}).join('')}
     </tbody><tfoot><tr style="border-top:2px solid #7b2ff7;font-weight:700">
-      <td>TOTAL (${linhas.length} anúncio(s)) · ${fmtMoney0(linhas.reduce((s,l)=>s+l.gasto,0))}</td>
-      <td class="num">${fmtNum(linhas.reduce((s,l)=>s+l.views,0))}</td>
+      <td>TOTAL (${linhas.length} anúncio(s))</td>
+      <td class="num">${fmtMoney0(linhas.reduce((s,l)=>s+l.gasto,0))}</td>
+      <td class="num">${fmtNum(linhas.reduce((s,l)=>s+l.impressoes,0))}</td>
+      <td class="num">${fmtNum(linhas.reduce((s,l)=>s+l.cliques,0))}</td>
+      <td class="num"></td><td class="num"></td><td class="num"></td>
+      <td class="num">${fmtNum(linhas.reduce((s,l)=>s+l.lpv,0))}</td>
+      <td class="num"></td>
+      <td class="num" style="border-left:2px solid #e0d8f5">${fmtNum(linhas.reduce((s,l)=>s+l.views,0))}</td>
       <td class="num">${fmtNum(linhas.reduce((s,l)=>s+l.plays,0))}</td>
       <td class="num"></td>
       <td class="num">${fmtNum(linhas.reduce((s,l)=>s+l.min1,0))}</td>
       <td class="num">${fmtNum(linhas.reduce((s,l)=>s+l.p25,0))}</td>
       <td class="num">${fmtNum(linhas.reduce((s,l)=>s+l.p50,0))}</td>
       <td class="num">${fmtNum(totPitch)}</td>
-      <td class="num"></td><td class="num"></td><td class="num"></td>
+      <td class="num"></td>
+      <td class="num" style="border-left:2px solid #e0d8f5">${fmtNum(linhas.reduce((s,l)=>s+l.ic,0))}</td>
+      <td class="num"></td>
+      <td class="num">${fmtNum(linhas.reduce((s,l)=>s+l.compras,0))}</td>
+      <td class="num"></td><td class="num"></td>
     </tr></tfoot></table></div>
     ${linhas.length>lim?`<div class="mini" style="margin-top:6px">Mostrando ${lim} de ${linhas.length}.
       <a href="#" onclick="setPitchLimite(${linhas.length});return false">ver todos</a></div>`:''}
