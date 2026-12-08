@@ -1256,15 +1256,21 @@ function _progTopAds(i, n, nome){
 // que o token não alcança falha sozinho, sem derrubar o resto.
 //
 // Resultado: uma chamada para ~50 anúncios, em vez de uma varredura por conta.
-async function _insightsEmLote(ids, tok, aviso){
+// 47 insights de anúncio num lote só o Meta processa em fila, e passava de
+// 45s: o pedido era abortado e nada chegava. Em lotes de 8 cada resposta vem
+// em segundos, e o que chega já é entregue (onLote), então a tabela preenche
+// aos poucos em vez de tudo ou nada.
+const LOTE_INSIGHTS = 8;
+async function _insightsEmLote(ids, tok, aviso, onLote){
   const _av = typeof aviso==='function' ? aviso : function(){};
+  const _ok = typeof onLote==='function' ? onLote : function(){};
   const flds = INSIGHT_FIELDS+','+VIDEO_FIELDS+
     ',ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,account_id,account_currency';
   const tr = JSON.stringify(sheetWindow());
   const achados = {};
-  for(let i=0;i<ids.length;i+=50){
-    const lote = ids.slice(i,i+50);
-    _av('perguntando por '+lote.length+' anúncio(s)'+(ids.length>50?' ('+(i+1)+'–'+(i+lote.length)+' de '+ids.length+')':''));
+  for(let i=0;i<ids.length;i+=LOTE_INSIGHTS){
+    const lote = ids.slice(i,i+LOTE_INSIGHTS);
+    _av('anúncio '+(i+1)+'–'+(i+lote.length)+' de '+ids.length);
     const batch = lote.map(id=>({method:'GET',
       relative_url: id+'/insights?fields='+encodeURIComponent(flds)+
                     '&time_range='+encodeURIComponent(tr)+'&limit=1'}));
@@ -1275,11 +1281,11 @@ async function _insightsEmLote(ids, tok, aviso){
     let j;
     try{
       const ctrl=(typeof AbortController!=='undefined')?new AbortController():null;
-      const t=setTimeout(()=>{ try{ ctrl&&ctrl.abort(); }catch(e){} }, 45000);
+      const t=setTimeout(()=>{ try{ ctrl&&ctrl.abort(); }catch(e){} }, 90000);
       try{ j=await (await fetch(GQL+'/', {method:'POST', body:corpo, signal:ctrl?ctrl.signal:undefined})).json(); }
       finally{ clearTimeout(t); }
     }catch(e){
-      _av((e&&e.name==='AbortError')?'o Meta não respondeu em 45s':'falhou: '+(e&&e.message||e));
+      _av((e&&e.name==='AbortError')?'o Meta não respondeu em 90s':'falhou: '+(e&&e.message||e));
       continue;
     }
     if(j && j.error){ _av('erro do Meta: '+(j.error.message||j.error.code)); continue; }
@@ -1293,8 +1299,20 @@ async function _insightsEmLote(ids, tok, aviso){
       const linha = d && d.data && d.data[0];
       achados[String(lote[k])] = linha || {__vazio:true};
     });
+    _ok(achados);
   }
   return achados;
+}
+
+// A receita por anúncio sai do MESMO payload (actions e action_values já
+// vieram), então a coluna Compras preenche junto, sem chamada a mais.
+function _revDosBrutos(brutos){
+  if(fonteAtiva()==='hw') return;
+  S._rev=S._rev||{byCampaign:{},byAdset:{},byAd:{},faixaAd:{},offsite:{front:0,total:0,receita:0},funnelTotal:{front:0,total:0,receita:0}};
+  S._rev.byAd=S._rev.byAd||{};
+  Object.keys(brutos).forEach(id=>{
+    S._rev.byAd[id]=pixelVenda(brutos[id], brutos[id].account_currency||'USD');
+  });
 }
 
 function _mapeiaAnuncio(r){
@@ -1335,12 +1353,17 @@ async function carregarMetaDosAds(){
       const tk=toks[i];
       const nome=tk.name||('token '+(i+1));
       prog(nome+': '+faltam.length+' anúncio(s) faltando');
-      const achados=await _insightsEmLote(faltam, tk.token, txt=>prog(nome+' · '+txt));
-      Object.keys(achados).forEach(id=>{
-        resolvidos[id]=true;
-        if(achados[id].__vazio) return;
-        brutos[id]=achados[id]; mapa[id]=_mapeiaAnuncio(achados[id]);
-      });
+      const absorve=(achados)=>{
+        Object.keys(achados).forEach(id=>{
+          resolvidos[id]=true;
+          if(achados[id].__vazio) return;
+          brutos[id]=achados[id]; mapa[id]=_mapeiaAnuncio(achados[id]);
+        });
+      };
+      const achados=await _insightsEmLote(faltam, tk.token,
+        txt=>prog(nome+' · '+txt),
+        parcial=>{ absorve(parcial); S._pitchMeta=Object.assign({},mapa); _revDosBrutos(brutos); render(); });
+      absorve(achados);
       faltam=faltam.filter(id=>!resolvidos[id]);
     }
     S._pitchMeta=mapa;
@@ -1351,11 +1374,7 @@ async function carregarMetaDosAds(){
     // vieram), então a coluna Compras preenche junto, sem chamada a mais.
     S._rev=S._rev||{byCampaign:{},byAdset:{},byAd:{},faixaAd:{},offsite:{front:0,total:0,receita:0},funnelTotal:{front:0,total:0,receita:0}};
     S._rev.byAd=S._rev.byAd||{};
-    if(fonteAtiva()!=='hw'){
-      Object.keys(brutos).forEach(id=>{
-        S._rev.byAd[id]=pixelVenda(brutos[id], (brutos[id].account_currency)||'USD');
-      });
-    }
+    _revDosBrutos(brutos);
   }catch(e){ S._pitchMetaErro=(e&&e.message)||String(e); }
   S._pitchMetaLoading=false; S._pitchMetaInicio=null; S._pitchMetaProg=null; render();
 }
@@ -4548,7 +4567,9 @@ function renderPitchPorAnuncio(A){
   // usa. Antes dependia de um clique e a tabela ficava só com id e traço; agora
   // pede sozinho na primeira vez.
   if(!temMeta && !S._pitchMetaLoading) setTimeout(carregarMetaDosAds, 0);
-  const semMeta = !temMeta ? `<div class="mini" style="margin-bottom:8px;color:#b08900">
+  // A faixa continua enquanto o Meta responde, mesmo já tendo parte: a tabela
+  // vai preenchendo lote a lote e o aviso diz quanto falta.
+  const semMeta = (!temMeta || S._pitchMetaLoading) ? `<div class="mini" style="margin-bottom:8px;color:#b08900">
       ${S._pitchMetaLoading ? '<span class="loading"></span> Perguntando ao Meta pelos IDs que o VTurb deu…<span id="topads-prog">'+(S._pitchMetaProg?' '+esc(S._pitchMetaProg):'')+'</span>'
         : (()=>{ if(S._pitchMetaErro) return `Não consegui ler o Meta: <b>${esc(S._pitchMetaErro)}</b>
               <button class="btn btn-gray btn-sm" onclick="recarregarMetaDosAds()">Tentar de novo</button>`;
