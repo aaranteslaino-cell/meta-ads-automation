@@ -1179,7 +1179,17 @@ async function fetchAdEntities(parentId, tokenId){
   return r.data||[];
 }
 const VIDEO_FIELDS='video_play_actions,video_thruplay_watched_actions,video_p25_watched_actions,video_p50_watched_actions,video_p75_watched_actions,video_p100_watched_actions,video_avg_time_watched_actions';
-async function fetchAdInsights(parentId, tokenId, campaignFilter){
+// Chamada com prazo. Sem isso, um pedido que o Meta nunca responde segura a
+// varredura inteira e a tela fica dizendo "buscando" sem nada acontecer.
+async function _fetchJsonPrazo(url, ms){
+  const ctrl=(typeof AbortController!=='undefined') ? new AbortController() : null;
+  const t=setTimeout(()=>{ try{ ctrl && ctrl.abort(); }catch(e){} }, ms||45000);
+  try{ return await (await fetch(url, ctrl?{signal:ctrl.signal}:undefined)).json(); }
+  finally{ clearTimeout(t); }
+}
+
+async function fetchAdInsights(parentId, tokenId, campaignFilter, aviso){
+  const _av = typeof aviso==='function' ? aviso : function(){};
   const tok=getTokenById(tokenId);
   const flds=encodeURIComponent(INSIGHT_FIELDS+','+VIDEO_FIELDS+',ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name');
   const qs=[`level=ad`,`fields=${flds}`,`limit=500`];
@@ -1189,14 +1199,24 @@ async function fetchAdInsights(parentId, tokenId, campaignFilter){
   let url=`${GQL}/${parentId}/insights?${qs.join('&')}&access_token=${encodeURIComponent(tok)}`;
   const all=[]; let pages=0; let errs=0;
   while(url && pages<50){ pages++;
-    let j; try{ j=await (await fetch(url)).json(); }catch(e){ console.warn('[AdInsights] fetch error page',pages,parentId,e.message); errs++; break; }
+    _av(pages>1 ? ('página '+pages) : 'pedindo ao Meta');
+    let j;
+    try{ j=await _fetchJsonPrazo(url, 45000); }
+    catch(e){
+      const abortou=(e&&e.name==='AbortError');
+      _av(abortou ? 'o Meta não respondeu em 45s' : ('falhou: '+(e&&e.message||e)));
+      console.warn('[AdInsights] fetch error page',pages,parentId,e.message); errs++; break;
+    }
     if(j.error){
       const code=j.error.code||0;
       if(_ehLimite(code)&& errs<3){
-        errs++; const wait=_esperaLimite(code,errs); console.warn('[AdInsights] rate limit',parentId,'page',pages,'code',code,'wait',wait+'s');
+        errs++; const wait=_esperaLimite(code,errs);
+        _av('limite de chamadas do Meta, esperando '+wait+'s (tentativa '+errs+' de 3)');
+        console.warn('[AdInsights] rate limit',parentId,'page',pages,'code',code,'wait',wait+'s');
         await new Promise(r=>setTimeout(r,wait*1000)); continue;
       }
-      if(_ehLimite(code)) _marcarBarrada(parentId,'('+code+') limite de chamadas da conta');
+      if(_ehLimite(code)){ _marcarBarrada(parentId,'('+code+') limite de chamadas da conta'); _av('limite de chamadas, desisti desta conta'); }
+      else _av('erro do Meta: '+(j.error.message||code));
       console.warn('[AdInsights] API error',parentId,'page',pages,j.error.message); break;
     }
     if(j.data) all.push(...j.data);
@@ -1248,7 +1268,8 @@ async function fetchTopAds(){
 
     async function _umaConta(acc){
       try{
-        const ins=await fetchAdInsights(acc.id,acc._tokenId,campFilter||null);
+        const ins=await fetchAdInsights(acc.id,acc._tokenId,campFilter||null,
+          txt=>_progTopAds(feitas, nTotal, acc.name+' · '+txt));
         const vv=(r,f)=>{const a=r[f];return (a&&a.length)?(parseFloat(a[0].value)||0):0;};
         const mapped=(ins||[]).map(r=>({
           id:r.ad_id, name:r.ad_name||'(sem nome)', campaign_name:r.campaign_name, adset_id:r.adset_id, adset_name:r.adset_name,
@@ -4402,7 +4423,15 @@ function renderPitchPorAnuncio(A){
   if(!temMeta && !S._topAdsLoading) setTimeout(loadTopAds, 0);
   const semMeta = !temMeta ? `<div class="mini" style="margin-bottom:8px;color:#b08900">
       ${S._topAdsLoading ? '<span class="loading"></span> Buscando nome e gasto de cada anúncio no Meta…<span id="topads-prog">'+(S._topAdsProg?` ${S._topAdsProg.i} de ${S._topAdsProg.n} conta(s)`:'')+'</span>'
-        : `Ainda sem os dados do Meta. <button class="btn btn-gray btn-sm" onclick="reloadTopAds()">Tentar de novo</button>`}</div>` : '';
+        : (()=>{ const m=S._topAdsMeta||{};
+            // Dizer só "ainda sem os dados" não ajuda ninguém: ou as contas
+            // responderam e não tinham anúncio no período, ou deram erro. São
+            // problemas diferentes e cada um pede uma ação diferente.
+            const det = m.err
+              ? `${m.err} conta(s) deram erro: <b>${esc((m.errNames||[]).join(', '))}</b>. Veja o console para a mensagem do Meta.`
+              : (m.ok ? `${m.ok} conta(s) responderam, mas nenhum anúncio com gasto no período.` : '');
+            return `Ainda sem os dados do Meta. ${det}
+              <button class="btn btn-gray btn-sm" onclick="reloadTopAds()">Tentar de novo</button>`; })()}</div>` : '';
 
   return `<div class="card">${cab}
     <div class="mini" style="text-transform:none;margin-bottom:10px;color:#888">
