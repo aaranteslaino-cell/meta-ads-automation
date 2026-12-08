@@ -3929,25 +3929,42 @@ async function carregarVSL(){
     const inicio = g.started_at ? g.started_at : vtUTC(Date.now()-7*864e5);
     const fim = vtAgora();
 
-    const linhas=[];
-    for(const it of (g.players||[])){
-      const p=porId[it.player_id]||{};
+    // Lê um player: estatística da janela mais a curva de retenção dela.
+    async function lerPlayer(id, p, pct, fora){
       const dur=p.duration||0, pitch=p.pitch_time||0;
       let st={}, ret=[];
       try{
-        const corpo={player_id:it.player_id, start_date:inicio, end_date:fim,
+        const corpo={player_id:id, start_date:inicio, end_date:fim,
           video_duration:dur||1, timezone:'UTC'};
         if(pitch>0) corpo.pitch_time=pitch;
         st=await vturb('/sessions/stats', corpo);
       }catch(e){ st={_erro:(e&&e.message)||String(e)}; }
       try{
-        const r=await vturb('/times/user_engagement', {player_id:it.player_id,
+        const r=await vturb('/times/user_engagement', {player_id:id,
           video_duration:dur||1, start_date:inicio, end_date:fim, timezone:'UTC'});
         ret=(r&&r.grouped_timed)||[];
       }catch(e){}
-      linhas.push({id:it.player_id, nome:p.name||it.player_id,
-        pct:it.traffic_percentage, dur:dur, pitch:pitch, st:st, ret:ret});
+      return {id:id, nome:p.name||id, pct:pct, dur:dur, pitch:pitch, st:st, ret:ret, fora:!!fora};
     }
+
+    const linhas=[];
+    for(const it of (g.players||[])){
+      linhas.push(await lerPlayer(it.player_id, porId[it.player_id]||{}, it.traffic_percentage, false));
+    }
+
+    // O grupo de comparação é um recorte configurado à mão no VTurb: VSL que
+    // sobe depois dele não entra sozinha, e o card ficava mostrando só as
+    // antigas enquanto a nova levava todo o tráfego. Então, além do grupo,
+    // entra todo player que teve audiência na janela, marcado como fora do teste.
+    try{
+      const noGrupo=new Set((g.players||[]).map(x=>String(x.player_id)));
+      const comTrafego=await playersComTrafego(inicio, fim);
+      for(const p of comTrafego){
+        if(noGrupo.has(String(p.id))) continue;
+        linhas.push(await lerPlayer(p.id, porId[p.id]||{name:p.nome, duration:p.dur, pitch_time:p.pitch}, null, true));
+      }
+    }catch(e){ /* sem a varredura o card ainda mostra o grupo */ }
+
     S._vsl={grupo:g, grupos:lista, linhas:linhas, inicio:inicio, fim:fim};
   }catch(e){ S._vslErro=(e&&e.message)||String(e); }
   S._vslLoading=false; render();
@@ -4021,17 +4038,28 @@ function renderVSL(A){
 
   const dados=linhas.map(l=>{
     const s=l.st||{};
+    // total_over_pitch e over_pitch_rate do /sessions/stats NÃO respeitam a
+    // janela de datas: numa hora vazia o VTurb ainda devolvia gente no pitch.
+    // A curva de retenção respeita, então o pitch sai dela.
+    const m=l.pitch>0 ? marcosDaCurva(l.ret, l.dur, l.pitch) : null;
+    const passou = m ? m.noPitch : 0;
+    const baseCurva = m ? m.total : 0;
     return {...l,
       views:vtNum(s.total_viewed), plays:vtNum(s.total_started),
       playRate:vtNum(s.play_rate), engaj:vtNum(s.engagement_rate),
-      pitchRate:vtNum(s.over_pitch_rate), passaramDoPitch:vtNum(s.total_over_pitch),
+      passaramDoPitch:passou,
+      pitchRate: baseCurva ? passou/baseCurva*100 : 0,
       cliques:vtNum(s.total_clicked),
       erro:s._erro||null};
   });
-  const totalPlays=dados.reduce((a,b)=>a+b.plays,0);
-  const minPlays=dados.length?Math.min(...dados.map(d=>d.plays)):0;
-  const melhor=dados.slice().sort((a,b)=>b.playRate-a.playRate)[0];
-  const cedo=minPlays<VSL_MIN_PLAYS;
+  // O aviso de amostra é sobre o teste A/B. Player que roda fora dele não é
+  // braço de teste, então não puxa o mínimo para baixo nem ganha o ranking.
+  const doTeste=dados.filter(d=>!d.fora);
+  const fora=dados.filter(d=>d.fora);
+  const totalPlays=doTeste.reduce((a,b)=>a+b.plays,0);
+  const minPlays=doTeste.length?Math.min(...doTeste.map(d=>d.plays)):0;
+  const melhor=doTeste.slice().sort((a,b)=>b.playRate-a.playRate)[0];
+  const cedo=doTeste.length>0 && minPlays<VSL_MIN_PLAYS;
   // O botão da VSL só aparece NO PITCH. Se ninguém chegou lá, zero clique é
   // consequência, não defeito: a primeira versão deste alerta acusava o
   // rastreamento de estar quebrado num teste em que nenhum espectador tinha
@@ -4058,13 +4086,14 @@ function renderVSL(A){
       <td style="text-align:left;max-width:330px;white-space:normal;line-height:1.35">
         <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${VSL_CORES[i%VSL_CORES.length]};margin-right:6px"></span>
         ${esc(d.nome)}
+        ${d.fora?'<span class="chip" style="margin-left:6px;background:#fff4d6;color:#8a6d00;border-color:#f0dca0">fora do teste</span>':''}
         <div class="mini" style="text-transform:none">${Math.round(d.dur/60)}min · pitch ${d.pitch?Math.floor(d.pitch/60)+'min':'<span style="color:#c5221f">não configurado</span>'}</div></td>
-      <td class="num">${d.pct}%</td>
+      <td class="num">${d.pct==null?'—':d.pct+'%'}</td>
       <td class="num">${fmtNum(d.views)}</td>
       <td class="num"><b>${fmtNum(d.plays)}</b></td>
       <td class="num">${d.playRate.toFixed(1)}%</td>
       <td class="num">${d.engaj.toFixed(2)}%</td>
-      <td class="num">${d.pitch?d.pitchRate.toFixed(1)+'%':'—'}</td>
+      <td class="num">${d.pitch?`<b>${fmtNum(d.passaramDoPitch)}</b><div class="mini" style="text-transform:none;opacity:.6">${d.pitchRate.toFixed(1)}%</div>`:'—'}</td>
       <td class="num">${fmtNum(d.cliques)}</td>
     </tr>${d.erro?`<tr><td colspan="8" class="mini" style="color:#c5221f">${esc(d.erro)}</td></tr>`:''}`).join('')}
     </tbody></table></div>`;
@@ -4078,6 +4107,10 @@ function renderVSL(A){
     <div class="mini" style="text-transform:none;margin-bottom:10px">Teste <b>${esc(g.name||g.id)}</b>,
       começou em ${esc(S._vsl.inicio)} UTC. Janela lida em UTC de propósito: os horários do VTurb vêm nesse fuso,
       e misturar com horário de Brasília esconde horas de dado.</div>
+    ${fora.length?`<div class="info-box" style="margin-bottom:10px">▶ Rodando fora do teste A/B:
+      ${fora.map(d=>`<b>${esc(d.nome)}</b> (${fmtNum(d.plays)} play(s))`).join(', ')}.
+      Essas VSLs não estão no grupo de comparação do VTurb, então não entram no ranking do teste,
+      mas aparecem aqui porque tiveram audiência na janela.</div>`:''}
     ${aviso}
     ${tabela}
     ${alertas.length?`<div class="warn-box" style="margin-top:10px">${alertas.map(a=>'<div style="margin:3px 0">⚠ '+a+'</div>').join('')}</div>`:''}
