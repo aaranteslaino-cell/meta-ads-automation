@@ -274,6 +274,10 @@ S._funil = null; S._funilLoading = false; S._funilErro = null;
 S._pitch = null; S._pitchLoading = false; S._pitchErro = null;
 if(S.pitchLimite == null) S.pitchLimite = 15;
 if(!S.pitchSort || typeof S.pitchSort.campo !== 'string') S.pitchSort = {campo:'pitch', dir:'desc'};
+if(typeof S.pitchBusca !== 'string') S.pitchBusca = '';
+if(typeof S.pitchFiltroCampo !== 'string') S.pitchFiltroCampo = '';
+if(S.pitchFiltroOp !== '<=') S.pitchFiltroOp = '>=';
+if(typeof S.pitchFiltroVal !== 'string') S.pitchFiltroVal = '';
 if(typeof S.vslGrupo !== 'string') S.vslGrupo = '';
 S._vsl = null; S._vslLoading = false; S._vslErro = null;
 // _topAdsLoading era o único "está carregando" que o saveState deixava passar
@@ -4500,6 +4504,29 @@ async function playersComTrafego(ini, fim){
 // deram play e quantos chegaram no pitch. Cruzando com o gasto do Meta sai o
 // custo por pessoa que chegou no pitch, que é a métrica que separa criativo
 // que traz curioso de criativo que traz comprador.
+// Mesma lista que monta o seletor do filtro e que nomeia a coluna ordenada.
+const PITCH_CAMPOS=[
+  ['gasto','Gasto'],['impressoes','Impressões'],['cpm','CPM'],['cliques','Cliques'],['ctr','CTR'],['cpc','CPC'],
+  ['lpv','Page view'],['cLpv','Custo por page view'],
+  ['views','Views'],['plays','Plays'],['taxaPlay','Play rate'],['custoPlay','Custo por play'],
+  ['min1','1 min'],['p25','25%'],['p50','50%'],
+  ['pitch','Pitch'],['taxaPitch','Taxa de pitch'],['custoPitch','Custo por pitch'],
+  ['ic','IC'],['cIc','CIC'],['compras','Compras'],['cpa','Custo por compra']
+];
+function setPitchBusca(v){
+  S.pitchBusca=v||''; saveState(); render();
+  const el=document.querySelector('[data-pitchbusca]');
+  if(el){ el.focus(); el.selectionStart=el.selectionEnd=el.value.length; }
+}
+function setPitchFiltro(k,v){
+  S['pitchFiltro'+k]=v||''; saveState(); render();
+  if(k==='Val'){ const el=document.querySelector('[data-pitchval]');
+    if(el){ el.focus(); el.selectionStart=el.selectionEnd=el.value.length; } }
+}
+function limparPitchFiltros(){
+  S.pitchBusca=''; S.pitchFiltroCampo=''; S.pitchFiltroVal=''; S.pitchFiltroOp='>=';
+  saveState(); render();
+}
 function setPitchLimite(v){ S.pitchLimite=parseInt(v)||0; saveState(); render(); }
 function recarregarPitch(){ S._pitchMeta=null; S._pitchMetaErro=null; S._pitchMetaInicio=null; S._pitch=null; S._pitchErro=null; carregarPitchPorAnuncio(); }
 
@@ -4606,7 +4633,7 @@ function renderPitchPorAnuncio(A){
   });
   const temMeta=!!fonteAds.length;
 
-  const linhas=ids.map(id=>{
+  let linhas=ids.map(id=>{
     const v=P.porAd[id], m=metaPorAd[id]||{};
     const base = v.curva || v.plays || 0;   // base da curva para as porcentagens
     const venda=((S._rev&&S._rev.byAd)||{})[String(id)]||{};
@@ -4627,6 +4654,26 @@ function renderPitchPorAnuncio(A){
       custoPlay: (m.gasto && v.plays) ? m.gasto/v.plays : null,
       custoPitch: (m.gasto && v.pitch) ? m.gasto/v.pitch : null,
       cpa: (m.gasto && venda.front) ? m.gasto/venda.front : null };
+  });
+
+  // Filtros. O texto procura em nome, campanha e ID ao mesmo tempo, que é
+  // como se procura na prática ("aquele AD05", "os de catálogo", um ID colado).
+  const achados = linhas.length;
+  const busca = norm(S.pitchBusca||'').trim();
+  if(busca) linhas = linhas.filter(l =>
+    norm(l.nome||'').includes(busca) ||
+    norm(l.campanha||'').includes(busca) ||
+    String(l.id).includes(busca));
+
+  // No filtro numérico, anúncio sem o dado sai da lista em vez de contar como
+  // zero: "gastou mais de 200" não é pergunta que um desconhecido responde.
+  const fCampo = S.pitchFiltroCampo;
+  const fVal = parseFloat(String(S.pitchFiltroVal||'').replace(',','.'));
+  const filtrando = !!(fCampo && !isNaN(fVal));
+  if(filtrando) linhas = linhas.filter(l=>{
+    const v = l[fCampo];
+    if(v==null || v==='' || isNaN(v)) return false;
+    return S.pitchFiltroOp==='<=' ? Number(v)<=fVal : Number(v)>=fVal;
   });
 
   // Ordenação por coluna. Coluna vazia (anúncio que o Meta não devolveu, taxa
@@ -4708,6 +4755,26 @@ function renderPitchPorAnuncio(A){
       <b>Clique no título de qualquer coluna para ordenar por ela</b>, e de novo para inverter.
       Nome e campanha cortados mostram o texto inteiro ao passar o mouse.</div>
     ${aviso}${semMeta}
+    <div class="row" style="margin-bottom:10px;gap:6px">
+      <input data-pitchbusca type="search" placeholder="Buscar por nome, campanha ou ID"
+        value="${esc(S.pitchBusca||'')}" oninput="setPitchBusca(this.value)"
+        style="width:280px;padding:6px 10px;font-size:13px">
+      <span class="mini" style="opacity:.6">onde</span>
+      <select onchange="setPitchFiltro('Campo',this.value)" style="width:auto;padding:6px 8px;font-size:13px">
+        <option value="">(qualquer coluna)</option>
+        ${PITCH_CAMPOS.map(([k,r])=>`<option value="${k}" ${S.pitchFiltroCampo===k?'selected':''}>${esc(r)}</option>`).join('')}
+      </select>
+      <select onchange="setPitchFiltro('Op',this.value)" style="width:auto;padding:6px 8px;font-size:13px">
+        <option value=">=" ${S.pitchFiltroOp!=='<='?'selected':''}>for maior ou igual a</option>
+        <option value="<=" ${S.pitchFiltroOp==='<='?'selected':''}>for menor ou igual a</option>
+      </select>
+      <input data-pitchval type="text" inputmode="decimal" placeholder="valor"
+        value="${esc(S.pitchFiltroVal||'')}" oninput="setPitchFiltro('Val',this.value)"
+        style="width:90px;padding:6px 10px;font-size:13px">
+      ${(S.pitchBusca||filtrando)?`<button class="btn btn-gray btn-sm" style="padding:5px 10px" onclick="limparPitchFiltros()">limpar</button>
+        <span class="mini" style="color:#7b2ff7;font-weight:700">${linhas.length} de ${achados} anúncio(s)</span>`:''}
+    </div>
+    ${(S.pitchBusca||filtrando) && !linhas.length ? `<div class="empty">Nenhum anúncio passa nesse filtro.</div>` : ''}
     <div style="overflow-x:auto"><table class="tab-compacta"><thead><tr>
       ${cab2('nome','Anúncio','text-align:left')}
       ${cab2('gasto','Gasto')}
@@ -4727,7 +4794,7 @@ function renderPitchPorAnuncio(A){
       <td style="text-align:left;line-height:1.4;max-width:300px">
         <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(l.nome||('anúncio '+l.id))}">${l.nome?esc(l.nome):`<span class="mini">(nome não veio do Meta)</span>`}</div>
         ${l.campanha?`<div class="mini" style="text-transform:none;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(l.campanha)}">${esc(l.campanha)}</div>`:''}
-        <div class="mini" style="text-transform:none;opacity:.45;user-select:all;white-space:nowrap;font-variant-numeric:tabular-nums">ID ${esc(l.id)}</div></td>
+        <div class="mini" style="text-transform:none;opacity:.45;white-space:nowrap;font-variant-numeric:tabular-nums"><span style="user-select:none">ID </span><span style="user-select:all" title="Clique para selecionar só o número">${esc(l.id)}</span></div></td>
       <td class="num">${l.gasto?fmtMoney0(l.gasto):'—'}</td>
       <td class="num">${l.impressoes?fmtNum(l.impressoes):'—'}</td>
       <td class="num">${l.cpm?fmtMoney0(l.cpm):'—'}</td>
