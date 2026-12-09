@@ -175,6 +175,7 @@ body.dark .fun-aviso-furo{background:#3a2e12;border-left-color:#e0a94a;color:#e9
   border:1px solid #e3e3ea;cursor:zoom-in;background:#f2f2f6;display:block}
 body.dark .mini-cri{border-color:#33333f;background:#26262f}
 .mini-cri:hover{border-color:#7b2ff7;box-shadow:0 0 0 2px #7b2ff733}
+.btn-sm{padding:5px 11px;font-size:12px}
 .mini-vazia{display:flex;align-items:center;justify-content:center;font-size:12px;color:#b5b5c0}
 body.dark .mini-vazia{color:#5c5c6a}
 .cel-nome{display:flex;align-items:flex-start;gap:8px;min-width:0}
@@ -2584,6 +2585,89 @@ function render(){
  * 10). Quando o iframe não vem, cai na imagem do criativo, que é parada mas
  * já responde "qual anúncio é esse".
  */
+/**
+ * Descobre os arquivos de mídia de um anúncio.
+ *
+ * O vídeo pode estar em três lugares do criativo, dependendo de como a
+ * campanha foi montada: campo direto, dentro do object_story_spec (anúncio
+ * comum) ou dentro do asset_feed_spec (Advantage+ com várias variações). Olha
+ * nos três e junta tudo, sem repetir.
+ */
+function _idsDeMidia(cr){
+  const videos=[], imagens=[];
+  const addV=v=>{ if(v && videos.indexOf(String(v))<0) videos.push(String(v)); };
+  const addI=u=>{ if(u && imagens.indexOf(u)<0) imagens.push(u); };
+  addV(cr.video_id);
+  const oss=cr.object_story_spec||{};
+  addV((oss.video_data||{}).video_id);
+  ((oss.link_data||{}).child_attachments||[]).forEach(c=>{ addV(c.video_id); addI(c.picture); });
+  addI((oss.link_data||{}).picture);
+  const afs=cr.asset_feed_spec||{};
+  (afs.videos||[]).forEach(v=>addV(v.video_id));
+  (afs.images||[]).forEach(i=>addI(i.url));
+  addI(cr.image_url);
+  if(!videos.length && !imagens.length) addI(cr.thumbnail_url);
+  return {videos, imagens};
+}
+
+/** Monta a lista do que dá para baixar, já com a URL de cada arquivo. */
+async function _midiasDoAnuncio(adId, tok){
+  const campos='creative{id,video_id,image_url,thumbnail_url,'+
+    'object_story_spec{video_data{video_id},link_data{picture,child_attachments}},'+
+    'asset_feed_spec{videos,images}}';
+  const c=await api(`/${adId}`,{fields:campos},tok);
+  const {videos, imagens}=_idsDeMidia((c&&c.creative)||{});
+  const out=[];
+  for(const vid of videos){
+    try{
+      // 'source' é o MP4 original. Alguns tokens não têm permissão para ele
+      // (erro 10); nesse caso ainda sobra o link do vídeo no Facebook.
+      const v=await api(`/${vid}`,{fields:'source,permalink_url,picture'},tok);
+      out.push({tipo:'video', url:v.source||'', link:v.permalink_url?('https://www.facebook.com'+v.permalink_url):'', id:vid});
+    }catch(e){ out.push({tipo:'video', url:'', link:'', id:vid, erro:e.message}); }
+  }
+  imagens.forEach((u,i)=>out.push({tipo:'imagem', url:u, id:'img'+(i+1)}));
+  return out;
+}
+
+/** Nome de arquivo que dá para achar depois, sem caractere que o sistema recuse. */
+function _nomeArquivo(nome, adId, ext, n){
+  const limpo=String(nome||'anuncio').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .replace(/[^a-zA-Z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,60) || 'anuncio';
+  return `${limpo}_${adId}${n?'_'+n:''}.${ext}`;
+}
+
+/**
+ * Baixa de verdade, quando o servidor da mídia deixa.
+ *
+ * O atributo download do link é ignorado quando o arquivo está em outro
+ * domínio, então o caminho certo é puxar o arquivo, virar blob e salvar o
+ * blob. Se o CDN recusar a leitura por CORS, abre numa aba para salvar na mão,
+ * que é melhor do que não fazer nada.
+ */
+async function _salvaArquivo(url, nome){
+  try{
+    const r=await fetch(url);
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const b=await r.blob();
+    const u=URL.createObjectURL(b);
+    const a=document.createElement('a'); a.href=u; a.download=nome;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(u), 60000);
+    return 'ok';
+  }catch(e){ window.open(url,'_blank','noopener'); return 'aba'; }
+}
+
+async function baixarMidia(i){
+  const c=S._criativoAberto; if(!c || !c.midias) return;
+  const m=c.midias[i]; if(!m || !m.url) return;
+  c.midias[i].estado='baixando'; renderCriativo();
+  const ext = m.tipo==='video' ? 'mp4' : ((m.url.match(/\.(jpe?g|png|webp|gif)/i)||[])[1]||'jpg').toLowerCase();
+  const r=await _salvaArquivo(m.url, _nomeArquivo(c.nome, c.adId, ext, c.midias.length>1?(i+1):0));
+  c.midias[i].estado = r==='ok' ? 'salvo' : 'aba';
+  renderCriativo();
+}
+
 async function abrirCriativo(adId, tokenId, nome){
   S._criativoAberto={adId, tokenId, nome, carregando:true};
   render();
@@ -2604,8 +2688,18 @@ async function abrirCriativo(adId, tokenId, nome){
   }
   // Enquanto carregava, pode ter sido fechado ou trocado por outro.
   if(!S._criativoAberto || S._criativoAberto.adId!==adId) return;
-  S._criativoAberto={adId, tokenId, nome, src, img};
+  S._criativoAberto={adId, tokenId, nome, src, img, midias:null};
   render();
+
+  // A lista de arquivos vem depois da prévia, de propósito: a prévia é o que
+  // responde a pergunta na hora, e o botão de baixar pode aparecer um
+  // segundo mais tarde sem atrapalhar.
+  let midias=[];
+  try{ midias=await _midiasDoAnuncio(adId, tok); }
+  catch(e){ midias=[{tipo:'erro', erro:e.message}]; }
+  if(!S._criativoAberto || S._criativoAberto.adId!==adId) return;
+  S._criativoAberto.midias=midias;
+  renderCriativo();
 }
 function fecharCriativo(ev){
   // Clique dentro da caixa não fecha; só no fundo escuro ou no X.
@@ -2627,9 +2721,42 @@ function renderCriativo(){
     <button class="fechar" onclick="fecharCriativo(event)" title="Fechar (Esc)">×</button>
     <div class="mini" style="text-transform:none;margin:0 26px 8px 2px;max-width:340px;line-height:1.35">${esc(c.nome||('anúncio '+c.adId))}</div>
     ${corpo}
+    ${c.carregando?'':_botoesBaixar(c)}
     <div class="mini sublin-id" style="margin-top:8px">ID <span style="user-select:all">${esc(c.adId)}</span> · prévia gerada pelo Meta</div>
   </div>`;
 }
+/** Um botão por arquivo do anúncio. Carrossel e Advantage+ têm mais de um. */
+function _botoesBaixar(c){
+  if(c.midias==null) return `<div class="mini" style="margin-top:10px"><span class="loading"></span> procurando o arquivo…</div>`;
+  const uteis=c.midias.filter(m=>m.url||m.link);
+  if(!uteis.length){
+    const err=(c.midias.find(m=>m.erro)||{}).erro;
+    return `<div class="mini" style="margin-top:10px;text-transform:none;line-height:1.5">
+      Não consegui chegar no arquivo deste anúncio${err?`: ${esc(err)}`:''}.
+      Dá para salvar pelo Gerenciador de Anúncios.</div>`;
+  }
+  const rot=m=>m.tipo==='video'?'Baixar vídeo':'Baixar imagem';
+  const botoes=c.midias.map((m,i)=>{
+    if(!m.url && !m.link) return '';
+    const n=uteis.length>1?` ${i+1}`:'';
+    if(!m.url) return `<a class="btn btn-gray btn-sm" href="${esc(m.link)}" target="_blank" rel="noopener"
+      style="text-decoration:none;display:inline-block" title="O token não libera o arquivo deste vídeo; este link abre ele no Facebook">
+      Abrir vídeo${n} no Facebook</a>`;
+    const e=m.estado;
+    const txt = e==='baixando' ? '<span class="loading"></span> baixando…'
+      : e==='salvo' ? '✓ salvo'
+      : e==='aba' ? 'abriu em outra aba'
+      : rot(m)+n;
+    return `<button class="btn ${e==='salvo'?'btn-gray':'btn-purple'} btn-sm" onclick="baixarMidia(${i})"
+      ${e==='baixando'?'disabled':''}>${txt}</button>`;
+  }).join('');
+  const aviso = c.midias.some(m=>m.estado==='aba')
+    ? `<div class="mini" style="margin-top:6px;text-transform:none;line-height:1.5">
+        O servidor do Meta não deixou salvar direto, então abri numa aba.
+        De lá, botão direito no vídeo e "Salvar vídeo como".</div>` : '';
+  return `<div class="row" style="margin-top:10px;gap:6px">${botoes}</div>${aviso}`;
+}
+
 // Esc fecha. Registrado uma vez só, no carregamento da página.
 document.addEventListener('keydown', e=>{ if(e.key==='Escape' && S._criativoAberto){ S._criativoAberto=null; render(); } });
 
