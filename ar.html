@@ -2887,6 +2887,13 @@ function _linksExternos(c){
   const pagina=story.indexOf('_')>0 ? story.split('_')[0] : '';
   const post=story.indexOf('_')>0 ? story.split('_')[1] : '';
   const links=[];
+  // A prévia do Meta é um <video> comum do navegador. Aberta sozinha numa
+  // aba, o botão direito em cima dela oferece "Salvar vídeo como", e isso
+  // funciona mesmo quando a API recusa o arquivo: quem está pedindo é o
+  // navegador logado, não o token. É o caminho mais curto para anúncio de
+  // catálogo, onde o vídeo é do produto e não do criativo.
+  if(c.src) links.push([c.src, 'Prévia em uma aba',
+    'Abre só o anúncio, em tamanho cheio. Botão direito em cima do vídeo e "Salvar vídeo como" baixa o arquivo.']);
   if(conta) links.push([`https://adsmanager.facebook.com/adsmanager/manage/ads?act=${encodeURIComponent(conta)}&selected_ad_ids=${encodeURIComponent(c.adId)}`,
     'Gerenciador', 'Abre o Gerenciador de Anúncios já filtrado neste anúncio. É de lá que sai o arquivo original.']);
   if(pagina) links.push([`https://www.facebook.com/ads/library/?active_status=all&ad_type=all&country=ALL&view_all_page_id=${encodeURIComponent(pagina)}&search_type=page&media_type=all`,
@@ -2925,9 +2932,10 @@ function _botoesBaixar(c){
     const semPermissao=(c.passos||[]).some(p=>/pages_read_engagement|\(10\)|#10/.test(p));
     const err=(c.midias.find(m=>m.erro)||{}).erro;
     const texto = semPermissao
-      ? `O arquivo deste anúncio está dentro de uma publicação da página, e o token não tem a
-         permissão <b>pages_read_engagement</b> para ler publicação. Pelos links abaixo a permissão
-         não faz falta.`
+      ? `A API não entrega o arquivo deste anúncio: o token não tem a permissão
+         <b>pages_read_engagement</b>, e em anúncio de catálogo o vídeo é do produto, não do criativo.
+         <b>Caminho mais curto:</b> botão direito em cima do vídeo aí em cima e "Salvar vídeo como".
+         Se o menu não aparecer, abra a prévia em uma aba no primeiro botão abaixo.`
       : `Não consegui chegar no arquivo deste anúncio${err?`: ${esc(err)}`:''}. Use os links abaixo.`;
     return `<div class="mini" style="margin-top:10px;text-transform:none;line-height:1.5">${texto}</div>${_linksExternos(c)}${_linkBruto(c)}`;
   }
