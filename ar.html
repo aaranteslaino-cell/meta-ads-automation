@@ -2688,6 +2688,7 @@ async function _midiasDoAnuncio(adId, tokenId){
       const c=await api(`/${adId}`,{fields:'creative{'+CAMPOS_CRIATIVO+'}'},tok);
       const cr=(c&&c.creative)||{};
       crId=cr.id||''; storyId=cr.effective_object_story_id||'';
+      if(storyId && S._criativoAberto && S._criativoAberto.adId===adId) S._criativoAberto.storyId=storyId;
       if(!bruto || Object.keys(cr).length>Object.keys(bruto).length) bruto=cr;
       const m=_idsDeMidia(cr); videos=m.videos; imagens=m.imagens;
       diretosDoCriativo=m.urlsVideo; thumb=thumb||m.thumb;
@@ -2728,6 +2729,7 @@ async function _midiasDoAnuncio(adId, tokenId){
     }
 
     // 4) o criativo é só um ponteiro para uma publicação; o vídeo está lá
+    if(storyId && S._criativoAberto && S._criativoAberto.adId===adId) S._criativoAberto.storyId=storyId;
     if(!videos.length && !diretosDoCriativo.length && storyId){
       try{
         const post=await api(`/${storyId}`,
@@ -2866,6 +2868,37 @@ function renderCriativo(){
     <div class="mini sublin-id" style="margin-top:8px">ID <span style="user-select:all">${esc(c.adId)}</span> · prévia gerada pelo Meta</div>
   </div>`;
 }
+/**
+ * Links para ver o anúncio fora daqui.
+ *
+ * Nem todo arquivo é alcançável pela API: quando o criativo é só um ponteiro
+ * para uma publicação de página, ler essa publicação exige a permissão
+ * pages_read_engagement no token, e sem ela o Meta devolve erro 10. Esses três
+ * links não dependem de permissão nenhuma da API, só de o Arthur estar logado
+ * no Facebook, e cada um resolve um caso diferente.
+ *
+ * O id da publicação vem no formato {id_da_pagina}_{id_do_post}, que é de onde
+ * sai o id da página para a Biblioteca.
+ */
+function _linksExternos(c){
+  const ad=(S._pitchMeta||{})[String(c.adId)]||{};
+  const conta=String(ad._accountId||'').replace(/^act_/,'');
+  const story=String(c.storyId||'');
+  const pagina=story.indexOf('_')>0 ? story.split('_')[0] : '';
+  const post=story.indexOf('_')>0 ? story.split('_')[1] : '';
+  const links=[];
+  if(conta) links.push([`https://adsmanager.facebook.com/adsmanager/manage/ads?act=${encodeURIComponent(conta)}&selected_ad_ids=${encodeURIComponent(c.adId)}`,
+    'Gerenciador', 'Abre o Gerenciador de Anúncios já filtrado neste anúncio. É de lá que sai o arquivo original.']);
+  if(pagina) links.push([`https://www.facebook.com/ads/library/?active_status=all&ad_type=all&country=ALL&view_all_page_id=${encodeURIComponent(pagina)}&search_type=page&media_type=all`,
+    'Biblioteca de Anúncios', 'Todos os anúncios desta página na Biblioteca, inclusive os que não são seus.']);
+  if(pagina && post) links.push([`https://www.facebook.com/permalink.php?story_fbid=${encodeURIComponent(post)}&id=${encodeURIComponent(pagina)}`,
+    'Publicação', 'A publicação da página que este anúncio usa.']);
+  if(!links.length) return '';
+  return `<div class="row" style="margin-top:8px;gap:6px">${links.map(([u,r,t])=>
+    `<a class="btn btn-gray btn-sm" href="${esc(u)}" target="_blank" rel="noopener"
+      style="text-decoration:none;display:inline-block" title="${esc(t)}">${esc(r)} ↗</a>`).join('')}</div>`;
+}
+
 /** Mostra o criativo como o Meta devolveu, para quando o arquivo não aparece. */
 function _linkBruto(c){
   const log = (c.passos&&c.passos.length)
@@ -2889,7 +2922,7 @@ function _botoesBaixar(c){
     const err=(c.midias.find(m=>m.erro)||{}).erro;
     return `<div class="mini" style="margin-top:10px;text-transform:none;line-height:1.5">
       Não consegui chegar no arquivo deste anúncio${err?`: ${esc(err)}`:''}.
-      Dá para salvar pelo Gerenciador de Anúncios.</div>${_linkBruto(c)}`;
+      Dá para salvar pelo Gerenciador de Anúncios.</div>${_linksExternos(c)}${_linkBruto(c)}`;
   }
   const rot=m=>m.tipo==='video'?'Baixar vídeo':(m.tipo==='thumb'?'Baixar miniatura (64px)':'Baixar imagem');
   const botoes=c.midias.map((m,i)=>{
@@ -2907,15 +2940,24 @@ function _botoesBaixar(c){
       ${e==='baixando'?'disabled':''}>${txt}</button>`;
   }).join('');
   const soThumb = c.midias.length===1 && c.midias[0].tipo==='thumb';
-  const avisoThumb = soThumb
-    ? `<div class="mini" style="margin-top:6px;text-transform:none;line-height:1.5">
-        Só achei a miniatura de 64px deste anúncio, que é imagem de catálogo e não o criativo.
-        O arquivo cheio sai pelo Gerenciador de Anúncios.</div>` : '';
+  // Erro 10 na publicação quer dizer que o arquivo existe e está fora de
+  // alcance por permissão, não que o anúncio não tenha criativo. São coisas
+  // diferentes e a tela precisa dizer qual é.
+  const semPermissao = (c.passos||[]).some(p=>/pages_read_engagement|\(10\)|#10/.test(p));
+  const avisoThumb = !soThumb ? ''
+    : semPermissao
+      ? `<div class="mini" style="margin-top:6px;text-transform:none;line-height:1.5">
+          O arquivo deste anúncio está dentro de uma publicação da página, e o token não tem
+          a permissão <b>pages_read_engagement</b> para ler publicação. Por isso só sobrou a miniatura.
+          Os links abaixo abrem o anúncio onde a permissão não faz falta.</div>`
+      : `<div class="mini" style="margin-top:6px;text-transform:none;line-height:1.5">
+          Só achei a miniatura de 64px deste anúncio, que não é o criativo.
+          Os links abaixo abrem o arquivo cheio.</div>`;
   const aviso = avisoThumb + (c.midias.some(m=>m.estado==='aba')
     ? `<div class="mini" style="margin-top:6px;text-transform:none;line-height:1.5">
         O servidor do Meta não deixou salvar direto, então abri numa aba.
         De lá, botão direito no vídeo e "Salvar vídeo como".</div>` : '');
-  return `<div class="row" style="margin-top:10px;gap:6px">${botoes}</div>${aviso}${_linkBruto(c)}`;
+  return `<div class="row" style="margin-top:10px;gap:6px">${botoes}</div>${_linksExternos(c)}${aviso}${_linkBruto(c)}`;
 }
 
 // Esc fecha. Registrado uma vez só, no carregamento da página.
