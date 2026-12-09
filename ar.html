@@ -2595,10 +2595,20 @@ function render(){
  * caminho não escala. Agora varre o objeto inteiro atrás de qualquer campo
  * que seja um id de vídeo ou uma URL de imagem, em qualquer profundidade.
  */
-const _CHAVES_IMG = ['url','image_url','picture','original_image_url','image_source_url','source_image_url'];
+const _CHAVES_IMG = ['url','image_url','picture','full_picture','original_image_url','image_source_url','source_image_url','src'];
 function _varreMidia(no, achados, prof){
   if(!no || typeof no!=='object' || (prof||0)>10) return achados;
   if(Array.isArray(no)){ no.forEach(x=>_varreMidia(x, achados, (prof||0)+1)); return achados; }
+
+  // Numa publicação o vídeo não se chama video_id: o anexo tem media_type
+  // 'video' e o id fica em target.id. Era isto que fazia o passo da
+  // publicação voltar vazio mesmo com o vídeo bem ali.
+  const t=String(no.media_type||no.type||'');
+  if(/video/i.test(t)){
+    const alvo=(no.target||{}).id || no.id;
+    if(/^\d{5,}$/.test(String(alvo||''))) achados.videos.push(String(alvo));
+  }
+
   Object.keys(no).forEach(k=>{
     const v=no[k];
     if(v==null) return;
@@ -2607,6 +2617,10 @@ function _varreMidia(no, achados, prof){
       return;
     }
     if(typeof v==='string'){
+      // Arquivo de vídeo servido direto, sem precisar perguntar pelo id.
+      if(/^https?:\/\//.test(v) && (/\.mp4(\?|$)/i.test(v) || /^https?:\/\/video[-.][^/]*fbcdn/.test(v))){
+        achados.urlsVideo.push(v); return;
+      }
       if(_CHAVES_IMG.indexOf(k)>=0 && /^https?:\/\//.test(v) &&
          (/\.(jpe?g|png|webp|gif)(\?|$)/i.test(v) || /fbcdn|akamaihd/.test(v))) achados.imagens.push(v);
       return;
@@ -2616,62 +2630,145 @@ function _varreMidia(no, achados, prof){
   return achados;
 }
 function _idsDeMidia(cr){
-  const a=_varreMidia(cr, {videos:[], imagens:[]}, 0);
+  const a=_varreMidia(cr, {videos:[], imagens:[], urlsVideo:[]}, 0);
   const unico=l=>l.filter((x,i)=>l.indexOf(x)===i);
   // A miniatura é uma imagem de 64px que serve para reconhecer o anúncio na
   // tabela, não para baixar. Fica fora da lista e só entra se não houver
   // mais nada, aí devidamente rotulada.
   const thumb=cr.thumbnail_url||'';
   return { videos:unico(a.videos),
+           urlsVideo:unico(a.urlsVideo),
            imagens:unico(a.imagens).filter(u=>u!==thumb),
            thumb };
 }
 
 /**
- * Monta a lista do que dá para baixar, já com a URL de cada arquivo.
+ * Monta a lista do que dá para baixar.
  *
- * Pede o criativo sem recortar subcampos: recortar faz o Meta devolver só o
- * que foi pedido, e era parte do motivo de o vídeo não aparecer.
+ * Pedir `creative{...}` dentro do anúncio parece o caminho óbvio e é o que
+ * menos devolve: quando um subcampo não é legível pelo token, o Graph entrega
+ * o criativo com o que sobrou, sem erro nenhum. Foi assim que este card
+ * passou duas rodadas baixando a miniatura de 64px achando que era o
+ * criativo. Agora são quatro caminhos, do mais direto ao mais teimoso, e cada
+ * um fica registrado com o que devolveu: se nada aparecer, a tela diz onde
+ * parou em vez de custar outra rodada de palpite.
  */
-async function _midiasDoAnuncio(adId, tok){
-  const campos='creative{id,name,video_id,image_url,thumbnail_url,object_type,'+
-    'effective_object_story_id,object_story_spec,asset_feed_spec,degrees_of_freedom_spec}';
-  const c=await api(`/${adId}`,{fields:campos},tok);
-  const cr=(c&&c.creative)||{};
-  // Fica guardado para o link "o que o Meta devolveu": quando a varredura não
-  // acha o arquivo, ver o criativo cru responde na hora onde ele está, em vez
-  // de custar mais uma rodada de palpite.
-  if(S._criativoAberto && S._criativoAberto.adId===adId) S._criativoAberto.bruto=cr;
-  let {videos, imagens, thumb}=_idsDeMidia(cr);
+const CAMPOS_CRIATIVO='id,name,video_id,image_url,image_hash,thumbnail_url,object_type,'+
+  'effective_object_story_id,object_story_spec,asset_feed_spec{videos,images},'+
+  'degrees_of_freedom_spec,source_instagram_media_id,instagram_permalink_url';
 
-  // Última tentativa quando nada apareceu: o criativo pode ser só um ponteiro
-  // para uma publicação da página, e aí o vídeo está lá, não aqui.
-  if(!videos.length && cr.effective_object_story_id){
+function _anota(adId, txt){
+  const c=S._criativoAberto;
+  if(!c || c.adId!==adId) return;
+  c.passos=(c.passos||[]).concat(txt);
+  renderCriativo();
+}
+
+/** Todos os tokens, começando pelo que já leu este anúncio. */
+function _tokensParaAd(adId, tokenId){
+  const pref=getTokenById(tokenId);
+  const doAd=((S._pitchMeta||{})[String(adId)]||{})._tokenId;
+  const lista=[pref, getTokenById(doAd)].filter(Boolean)
+    .concat((S.tokens||[]).map(t=>t.token).filter(Boolean));
+  return lista.filter((t,i)=>lista.indexOf(t)===i);
+}
+
+async function _midiasDoAnuncio(adId, tokenId){
+  const tokens=_tokensParaAd(adId, tokenId);
+  if(!tokens.length) throw new Error('Nenhum token salvo nesta tela.');
+  let thumb='', bruto=null;
+
+  for(let ti=0; ti<tokens.length; ti++){
+    const tok=tokens[ti];
+    const marca = tokens.length>1 ? `token ${ti+1}: ` : '';
+    let videos=[], imagens=[], diretosDoCriativo=[], crId='', storyId='';
+
+    // 1) o criativo pendurado no anúncio
     try{
-      const post=await api(`/${cr.effective_object_story_id}`,
-        {fields:'attachments{media_type,media,target,subattachments},source,picture'}, tok);
-      const a=_varreMidia(post, {videos:[], imagens:[]}, 0);
-      videos=a.videos.filter((x,i)=>a.videos.indexOf(x)===i);
-      if(!imagens.length) imagens=a.imagens.filter((x,i)=>a.imagens.indexOf(x)===i);
-      if(!videos.length && typeof post.source==='string' && /^https?:/.test(post.source)){
-        return [{tipo:'video', url:post.source, id:'post'}].concat(
-          imagens.map((u,i)=>({tipo:'imagem', url:u, id:'img'+(i+1)})));
+      const c=await api(`/${adId}`,{fields:'creative{'+CAMPOS_CRIATIVO+'}'},tok);
+      const cr=(c&&c.creative)||{};
+      crId=cr.id||''; storyId=cr.effective_object_story_id||'';
+      if(!bruto || Object.keys(cr).length>Object.keys(bruto).length) bruto=cr;
+      const m=_idsDeMidia(cr); videos=m.videos; imagens=m.imagens;
+      diretosDoCriativo=m.urlsVideo; thumb=thumb||m.thumb;
+      _anota(adId, `${marca}criativo do anúncio: ${videos.length} vídeo(s), ${imagens.length} imagem(ns)`);
+    }catch(e){ _anota(adId, `${marca}criativo do anúncio falhou: ${e.message}`); }
+
+    // 2) o criativo pedido direto pelo id dele. Node de primeiro nível responde
+    //    campos que a expansão dentro do anúncio engole.
+    if(!videos.length && !diretosDoCriativo.length && crId){
+      try{
+        const cr=await api(`/${crId}`,{fields:CAMPOS_CRIATIVO},tok);
+        if(!bruto || Object.keys(cr).length>Object.keys(bruto).length) bruto=cr;
+        storyId=storyId||cr.effective_object_story_id||'';
+        const m=_idsDeMidia(cr);
+        if(m.videos.length||m.imagens.length){ videos=m.videos; imagens=imagens.length?imagens:m.imagens; }
+        if(m.urlsVideo.length) diretosDoCriativo=m.urlsVideo;
+        thumb=thumb||m.thumb;
+        _anota(adId, `${marca}criativo direto: ${m.videos.length} vídeo(s), ${m.imagens.length} imagem(ns)`);
+      }catch(e){ _anota(adId, `${marca}criativo direto falhou: ${e.message}`); }
+    }
+
+    // 3) a aresta adcreatives do anúncio
+    if(!videos.length && !diretosDoCriativo.length){
+      try{
+        const r=await api(`/${adId}/adcreatives`,{fields:CAMPOS_CRIATIVO},tok);
+        const lista=(r&&r.data)||[];
+        lista.forEach(cr=>{
+          if(!bruto || Object.keys(cr).length>Object.keys(bruto).length) bruto=cr;
+          storyId=storyId||cr.effective_object_story_id||'';
+          const m=_idsDeMidia(cr);
+          videos=videos.concat(m.videos); imagens=imagens.concat(m.imagens);
+          diretosDoCriativo=diretosDoCriativo.concat(m.urlsVideo); thumb=thumb||m.thumb;
+        });
+        videos=videos.filter((x,i)=>videos.indexOf(x)===i);
+        imagens=imagens.filter((x,i)=>imagens.indexOf(x)===i);
+        _anota(adId, `${marca}lista de criativos: ${videos.length} vídeo(s), ${imagens.length} imagem(ns)`);
+      }catch(e){ _anota(adId, `${marca}lista de criativos falhou: ${e.message}`); }
+    }
+
+    // 4) o criativo é só um ponteiro para uma publicação; o vídeo está lá
+    if(!videos.length && !diretosDoCriativo.length && storyId){
+      try{
+        const post=await api(`/${storyId}`,
+          {fields:'attachments{media_type,media,target,subattachments,url},source,picture,full_picture'}, tok);
+        const a=_varreMidia(post, {videos:[], imagens:[], urlsVideo:[]}, 0);
+        const un=l=>l.filter((x,i)=>l.indexOf(x)===i);
+        videos=un(a.videos);
+        if(!imagens.length) imagens=un(a.imagens);
+        const diretos=un(a.urlsVideo);
+        if(diretos.length){
+          _anota(adId, `${marca}publicação: ${diretos.length} arquivo(s) direto(s)`);
+          return diretos.map((u,i)=>({tipo:'video', url:u, id:'post'+(i+1)}))
+            .concat(imagens.map((u,i)=>({tipo:'imagem', url:u, id:'img'+(i+1)})));
+        }
+        _anota(adId, `${marca}publicação ${storyId}: ${videos.length} vídeo(s)`);
+      }catch(e){ _anota(adId, `${marca}publicação falhou: ${e.message}`); }
+    }
+
+    if(videos.length || imagens.length || diretosDoCriativo.length){
+      const out=diretosDoCriativo.map((u,i)=>({tipo:'video', url:u, id:'arq'+(i+1)}));
+      for(const vid of videos){
+        try{
+          // 'source' é o MP4 original. Nem todo token tem permissão para ele
+          // (erro 10); aí ainda sobra o link do vídeo no Facebook.
+          const v=await api(`/${vid}`,{fields:'source,permalink_url,picture'},tok);
+          out.push({tipo:'video', url:v.source||'',
+            link:v.permalink_url?('https://www.facebook.com'+v.permalink_url):'', id:vid});
+          if(!v.source) _anota(adId, `vídeo ${vid}: sem permissão para o arquivo, só o link`);
+        }catch(e){
+          out.push({tipo:'video', url:'', link:'', id:vid, erro:e.message});
+          _anota(adId, `vídeo ${vid} falhou: ${e.message}`);
+        }
       }
-    }catch(e){ /* segue com o que já tem */ }
+      imagens.forEach((u,i)=>out.push({tipo:'imagem', url:u, id:'img'+(i+1)}));
+      if(S._criativoAberto && S._criativoAberto.adId===adId) S._criativoAberto.bruto=bruto;
+      return out;
+    }
   }
 
-  const out=[];
-  for(const vid of videos){
-    try{
-      // 'source' é o MP4 original. Alguns tokens não têm permissão para ele
-      // (erro 10); nesse caso ainda sobra o link do vídeo no Facebook.
-      const v=await api(`/${vid}`,{fields:'source,permalink_url,picture'},tok);
-      out.push({tipo:'video', url:v.source||'', link:v.permalink_url?('https://www.facebook.com'+v.permalink_url):'', id:vid});
-    }catch(e){ out.push({tipo:'video', url:'', link:'', id:vid, erro:e.message}); }
-  }
-  imagens.forEach((u,i)=>out.push({tipo:'imagem', url:u, id:'img'+(i+1)}));
-  if(!out.length && thumb) out.push({tipo:'thumb', url:thumb, id:'thumb'});
-  return out;
+  if(S._criativoAberto && S._criativoAberto.adId===adId) S._criativoAberto.bruto=bruto;
+  return thumb ? [{tipo:'thumb', url:thumb, id:'thumb'}] : [];
 }
 
 /** Nome de arquivo que dá para achar depois, sem caractere que o sistema recuse. */
@@ -2732,14 +2829,14 @@ async function abrirCriativo(adId, tokenId, nome){
   }
   // Enquanto carregava, pode ter sido fechado ou trocado por outro.
   if(!S._criativoAberto || S._criativoAberto.adId!==adId) return;
-  S._criativoAberto={adId, tokenId, nome, src, img, midias:null};
+  S._criativoAberto={adId, tokenId, nome, src, img, midias:null, passos:[]};
   render();
 
   // A lista de arquivos vem depois da prévia, de propósito: a prévia é o que
   // responde a pergunta na hora, e o botão de baixar pode aparecer um
   // segundo mais tarde sem atrapalhar.
   let midias=[];
-  try{ midias=await _midiasDoAnuncio(adId, tok); }
+  try{ midias=await _midiasDoAnuncio(adId, tokenId); }
   catch(e){ midias=[{tipo:'erro', erro:e.message}]; }
   if(!S._criativoAberto || S._criativoAberto.adId!==adId) return;
   S._criativoAberto.midias=midias;
@@ -2771,10 +2868,13 @@ function renderCriativo(){
 }
 /** Mostra o criativo como o Meta devolveu, para quando o arquivo não aparece. */
 function _linkBruto(c){
-  if(!c.bruto) return '';
-  if(!c.verBruto) return `<div class="mini" style="margin-top:8px"><a href="#"
+  const log = (c.passos&&c.passos.length)
+    ? `<div class="mini sublin" style="margin-top:6px;text-transform:none;line-height:1.5;max-width:340px">
+        ${c.passos.map(p=>esc(p)).join('<br>')}</div>` : '';
+  if(!c.bruto) return log;
+  if(!c.verBruto) return log+`<div class="mini" style="margin-top:6px"><a href="#"
     onclick="S._criativoAberto.verBruto=true;renderCriativo();return false">o que o Meta devolveu</a></div>`;
-  return `<div class="mini" style="margin-top:8px"><a href="#"
+  return log+`<div class="mini" style="margin-top:6px"><a href="#"
     onclick="S._criativoAberto.verBruto=false;renderCriativo();return false">esconder</a>
     <pre style="max-width:340px;max-height:200px;overflow:auto;background:#00000022;padding:8px;
       border-radius:6px;margin-top:4px;font-size:10px;white-space:pre-wrap;word-break:break-all"
@@ -2838,7 +2938,10 @@ function celNome(adId, dentro){
 function abrirCriativoDaCelula(adId, el){
   const cel=el.closest('td');
   const nome=cel ? (cel.innerText||'').split('\n')[0].trim() : '';
-  abrirCriativo(adId, null, nome);
+  // Cada anúncio foi lido por um token específico; começar por ele evita
+  // bater numa conta que o primeiro token da lista nem enxerga.
+  const dono=((S._pitchMeta||{})[String(adId)]||{})._tokenId;
+  abrirCriativo(adId, dono||null, nome);
 }
 
 function renderBulkBar(){
