@@ -2588,35 +2588,78 @@ function render(){
 /**
  * Descobre os arquivos de mídia de um anúncio.
  *
- * O vídeo pode estar em três lugares do criativo, dependendo de como a
- * campanha foi montada: campo direto, dentro do object_story_spec (anúncio
- * comum) ou dentro do asset_feed_spec (Advantage+ com várias variações). Olha
- * nos três e junta tudo, sem repetir.
+ * A primeira versão procurava o vídeo em três caminhos conhecidos e falhava
+ * calada quando o criativo guardava em um quarto: baixava a miniatura de 64px
+ * achando que era a imagem do anúncio. O Meta tem dezenas de formatos de
+ * criativo e cada um acomoda o vídeo em um lugar diferente, então enumerar
+ * caminho não escala. Agora varre o objeto inteiro atrás de qualquer campo
+ * que seja um id de vídeo ou uma URL de imagem, em qualquer profundidade.
  */
+const _CHAVES_IMG = ['url','image_url','picture','original_image_url','image_source_url','source_image_url'];
+function _varreMidia(no, achados, prof){
+  if(!no || typeof no!=='object' || (prof||0)>10) return achados;
+  if(Array.isArray(no)){ no.forEach(x=>_varreMidia(x, achados, (prof||0)+1)); return achados; }
+  Object.keys(no).forEach(k=>{
+    const v=no[k];
+    if(v==null) return;
+    if((k==='video_id' || k==='video_ids') && (typeof v==='string' || typeof v==='number' || Array.isArray(v))){
+      [].concat(v).forEach(x=>{ if(/^\d{5,}$/.test(String(x))) achados.videos.push(String(x)); });
+      return;
+    }
+    if(typeof v==='string'){
+      if(_CHAVES_IMG.indexOf(k)>=0 && /^https?:\/\//.test(v) &&
+         (/\.(jpe?g|png|webp|gif)(\?|$)/i.test(v) || /fbcdn|akamaihd/.test(v))) achados.imagens.push(v);
+      return;
+    }
+    if(typeof v==='object') _varreMidia(v, achados, (prof||0)+1);
+  });
+  return achados;
+}
 function _idsDeMidia(cr){
-  const videos=[], imagens=[];
-  const addV=v=>{ if(v && videos.indexOf(String(v))<0) videos.push(String(v)); };
-  const addI=u=>{ if(u && imagens.indexOf(u)<0) imagens.push(u); };
-  addV(cr.video_id);
-  const oss=cr.object_story_spec||{};
-  addV((oss.video_data||{}).video_id);
-  ((oss.link_data||{}).child_attachments||[]).forEach(c=>{ addV(c.video_id); addI(c.picture); });
-  addI((oss.link_data||{}).picture);
-  const afs=cr.asset_feed_spec||{};
-  (afs.videos||[]).forEach(v=>addV(v.video_id));
-  (afs.images||[]).forEach(i=>addI(i.url));
-  addI(cr.image_url);
-  if(!videos.length && !imagens.length) addI(cr.thumbnail_url);
-  return {videos, imagens};
+  const a=_varreMidia(cr, {videos:[], imagens:[]}, 0);
+  const unico=l=>l.filter((x,i)=>l.indexOf(x)===i);
+  // A miniatura é uma imagem de 64px que serve para reconhecer o anúncio na
+  // tabela, não para baixar. Fica fora da lista e só entra se não houver
+  // mais nada, aí devidamente rotulada.
+  const thumb=cr.thumbnail_url||'';
+  return { videos:unico(a.videos),
+           imagens:unico(a.imagens).filter(u=>u!==thumb),
+           thumb };
 }
 
-/** Monta a lista do que dá para baixar, já com a URL de cada arquivo. */
+/**
+ * Monta a lista do que dá para baixar, já com a URL de cada arquivo.
+ *
+ * Pede o criativo sem recortar subcampos: recortar faz o Meta devolver só o
+ * que foi pedido, e era parte do motivo de o vídeo não aparecer.
+ */
 async function _midiasDoAnuncio(adId, tok){
-  const campos='creative{id,video_id,image_url,thumbnail_url,'+
-    'object_story_spec{video_data{video_id},link_data{picture,child_attachments}},'+
-    'asset_feed_spec{videos,images}}';
+  const campos='creative{id,name,video_id,image_url,thumbnail_url,object_type,'+
+    'effective_object_story_id,object_story_spec,asset_feed_spec,degrees_of_freedom_spec}';
   const c=await api(`/${adId}`,{fields:campos},tok);
-  const {videos, imagens}=_idsDeMidia((c&&c.creative)||{});
+  const cr=(c&&c.creative)||{};
+  // Fica guardado para o link "o que o Meta devolveu": quando a varredura não
+  // acha o arquivo, ver o criativo cru responde na hora onde ele está, em vez
+  // de custar mais uma rodada de palpite.
+  if(S._criativoAberto && S._criativoAberto.adId===adId) S._criativoAberto.bruto=cr;
+  let {videos, imagens, thumb}=_idsDeMidia(cr);
+
+  // Última tentativa quando nada apareceu: o criativo pode ser só um ponteiro
+  // para uma publicação da página, e aí o vídeo está lá, não aqui.
+  if(!videos.length && cr.effective_object_story_id){
+    try{
+      const post=await api(`/${cr.effective_object_story_id}`,
+        {fields:'attachments{media_type,media,target,subattachments},source,picture'}, tok);
+      const a=_varreMidia(post, {videos:[], imagens:[]}, 0);
+      videos=a.videos.filter((x,i)=>a.videos.indexOf(x)===i);
+      if(!imagens.length) imagens=a.imagens.filter((x,i)=>a.imagens.indexOf(x)===i);
+      if(!videos.length && typeof post.source==='string' && /^https?:/.test(post.source)){
+        return [{tipo:'video', url:post.source, id:'post'}].concat(
+          imagens.map((u,i)=>({tipo:'imagem', url:u, id:'img'+(i+1)})));
+      }
+    }catch(e){ /* segue com o que já tem */ }
+  }
+
   const out=[];
   for(const vid of videos){
     try{
@@ -2627,6 +2670,7 @@ async function _midiasDoAnuncio(adId, tok){
     }catch(e){ out.push({tipo:'video', url:'', link:'', id:vid, erro:e.message}); }
   }
   imagens.forEach((u,i)=>out.push({tipo:'imagem', url:u, id:'img'+(i+1)}));
+  if(!out.length && thumb) out.push({tipo:'thumb', url:thumb, id:'thumb'});
   return out;
 }
 
@@ -2725,6 +2769,18 @@ function renderCriativo(){
     <div class="mini sublin-id" style="margin-top:8px">ID <span style="user-select:all">${esc(c.adId)}</span> · prévia gerada pelo Meta</div>
   </div>`;
 }
+/** Mostra o criativo como o Meta devolveu, para quando o arquivo não aparece. */
+function _linkBruto(c){
+  if(!c.bruto) return '';
+  if(!c.verBruto) return `<div class="mini" style="margin-top:8px"><a href="#"
+    onclick="S._criativoAberto.verBruto=true;renderCriativo();return false">o que o Meta devolveu</a></div>`;
+  return `<div class="mini" style="margin-top:8px"><a href="#"
+    onclick="S._criativoAberto.verBruto=false;renderCriativo();return false">esconder</a>
+    <pre style="max-width:340px;max-height:200px;overflow:auto;background:#00000022;padding:8px;
+      border-radius:6px;margin-top:4px;font-size:10px;white-space:pre-wrap;word-break:break-all"
+      >${esc(JSON.stringify(c.bruto,null,1))}</pre></div>`;
+}
+
 /** Um botão por arquivo do anúncio. Carrossel e Advantage+ têm mais de um. */
 function _botoesBaixar(c){
   if(c.midias==null) return `<div class="mini" style="margin-top:10px"><span class="loading"></span> procurando o arquivo…</div>`;
@@ -2733,9 +2789,9 @@ function _botoesBaixar(c){
     const err=(c.midias.find(m=>m.erro)||{}).erro;
     return `<div class="mini" style="margin-top:10px;text-transform:none;line-height:1.5">
       Não consegui chegar no arquivo deste anúncio${err?`: ${esc(err)}`:''}.
-      Dá para salvar pelo Gerenciador de Anúncios.</div>`;
+      Dá para salvar pelo Gerenciador de Anúncios.</div>${_linkBruto(c)}`;
   }
-  const rot=m=>m.tipo==='video'?'Baixar vídeo':'Baixar imagem';
+  const rot=m=>m.tipo==='video'?'Baixar vídeo':(m.tipo==='thumb'?'Baixar miniatura (64px)':'Baixar imagem');
   const botoes=c.midias.map((m,i)=>{
     if(!m.url && !m.link) return '';
     const n=uteis.length>1?` ${i+1}`:'';
@@ -2750,11 +2806,16 @@ function _botoesBaixar(c){
     return `<button class="btn ${e==='salvo'?'btn-gray':'btn-purple'} btn-sm" onclick="baixarMidia(${i})"
       ${e==='baixando'?'disabled':''}>${txt}</button>`;
   }).join('');
-  const aviso = c.midias.some(m=>m.estado==='aba')
+  const soThumb = c.midias.length===1 && c.midias[0].tipo==='thumb';
+  const avisoThumb = soThumb
+    ? `<div class="mini" style="margin-top:6px;text-transform:none;line-height:1.5">
+        Só achei a miniatura de 64px deste anúncio, que é imagem de catálogo e não o criativo.
+        O arquivo cheio sai pelo Gerenciador de Anúncios.</div>` : '';
+  const aviso = avisoThumb + (c.midias.some(m=>m.estado==='aba')
     ? `<div class="mini" style="margin-top:6px;text-transform:none;line-height:1.5">
         O servidor do Meta não deixou salvar direto, então abri numa aba.
-        De lá, botão direito no vídeo e "Salvar vídeo como".</div>` : '';
-  return `<div class="row" style="margin-top:10px;gap:6px">${botoes}</div>${aviso}`;
+        De lá, botão direito no vídeo e "Salvar vídeo como".</div>` : '');
+  return `<div class="row" style="margin-top:10px;gap:6px">${botoes}</div>${aviso}${_linkBruto(c)}`;
 }
 
 // Esc fecha. Registrado uma vez só, no carregamento da página.
