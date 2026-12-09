@@ -169,6 +169,29 @@ body.dark .fun-aviso-ruim{background:#3a1a18;border-left-color:#f0837a;color:#f6
 .fun-aviso-furo{background:#fff3cd;border-left-color:#ffc107;color:#7a5c05}
 body.dark .fun-aviso-furo{background:#3a2e12;border-left-color:#e0a94a;color:#e9c87c}
 .fun-aviso b{color:inherit}
+/* Miniatura do criativo dentro da linha. 30px já basta para reconhecer o
+   anúncio de relance, que é o que a tabela precisa; o resto é clique. */
+.mini-cri{width:30px;height:30px;border-radius:5px;object-fit:cover;flex:0 0 30px;
+  border:1px solid #e3e3ea;cursor:zoom-in;background:#f2f2f6;display:block}
+body.dark .mini-cri{border-color:#33333f;background:#26262f}
+.mini-cri:hover{border-color:#7b2ff7;box-shadow:0 0 0 2px #7b2ff733}
+.mini-vazia{display:flex;align-items:center;justify-content:center;font-size:12px;color:#b5b5c0}
+body.dark .mini-vazia{color:#5c5c6a}
+.cel-nome{display:flex;align-items:flex-start;gap:8px;min-width:0}
+.cel-nome > .txt{min-width:0;flex:1}
+/* Visualizador. Fica por cima da página inteira em vez de abrir uma linha
+   dentro da tabela: assim os números não dançam para baixo enquanto o vídeo
+   carrega, e dá para fechar sem perder o lugar. */
+#criativo-box{position:fixed;inset:0;z-index:10000;background:#000000cc;
+  display:flex;align-items:center;justify-content:center;padding:24px}
+#criativo-box .cx{background:#fff;border-radius:14px;padding:16px;max-height:92vh;overflow:auto;
+  box-shadow:0 20px 60px #00000066;position:relative;min-width:300px}
+body.dark #criativo-box .cx{background:#1b1b23;color:#e6e6ec}
+#criativo-box .fechar{position:absolute;top:8px;right:10px;border:none;background:transparent;
+  font-size:22px;line-height:1;cursor:pointer;color:#8a8a96}
+#criativo-box .fechar:hover{color:#c5221f}
+#criativo-box iframe{width:340px;height:560px;border:none;border-radius:10px;display:block}
+#criativo-box img{max-width:min(78vw,520px);max-height:72vh;border-radius:10px;display:block}
 .selo{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.3px;padding:1px 6px;border-radius:9px;white-space:nowrap}
 .selo-on{background:#e4f5ea;color:#137333}
 .selo-off{background:#ececed;color:#70707c}
@@ -442,6 +465,8 @@ S._pitchMeta = null; S._pitchMetaLoading = false; S._pitchMetaErro = null;
 S._pitchMetaProg = null; S._pitchMetaInicio = null; S._pitchMetaFalta = null; S._pitchMetaTotal = 0;
 S._pitchMetaErros = null;
 S._pitchStatus = null;
+S._pitchCriativo = null;
+S._criativoAberto = null;
 // Só existe um funil aqui. A checagem contra FUNNELS evita a tela em branco
 // caso sobre no navegador um funil de uma versão anterior deste arquivo.
 if(!S.funnel || !FUNNELS.some(f=>f.key===S.funnel)) S.funnel='ARNUTRA';
@@ -515,7 +540,7 @@ S._pesquisa = null;       // painel da pesquisa de onboarding cruzada com compra
 S._pesquisaLoading = false;
 
 function loadState(){ try{ return JSON.parse(localStorage.getItem('mao_arnutra_state')); }catch(e){ return null; } }
-function saveState(){ try{ localStorage.setItem('mao_arnutra_state', JSON.stringify({...S, data:[], accounts:[], _rev:null, _comp:null, _exec:{}, _otim:null, _intraday:null, _funis:null, _topAds:null, _topPub:null, _crossover:null, _crossoverRate:null, _crossoverTipos:null, _crossoverCAC:null, _pesquisa:null, _sheet:null, _sheetLoading:false, _refData:null, _critAnalise:null, _refLoading:false, _revFunilLoading:false, _diag:null, _diagLoading:false, _gsSending:false, _directApi:null, _directLoading:false, _sessaoApi:null, _sessaoLoading:false, _rcApi:null, _rcLoading:false, _tfLeads:null, _tfLoading:false, _geralRev:null, _geralRevLoading:false, _resumo:null, _resumoLoading:null, _campCache:null, _contasBarradas:{}, _arqCache:null, _arqContas:null, _vendas:null, _funil:null, _funilLoading:false, _funilErro:null, _pitch:null, _pitchLoading:false, _pitchErro:null, _vsl:null, _vslLoading:false, _vslErro:null, _topAdsLoading:false, _topAdsProg:null, _pitchMeta:null, _pitchMetaLoading:false, _pitchMetaErro:null, _pitchMetaProg:null, _pitchMetaInicio:null, _pitchMetaFalta:null, _pitchMetaTotal:0, _pitchMetaErros:null, _pitchStatus:null, refreshing:false})); }catch(e){} }
+function saveState(){ try{ localStorage.setItem('mao_arnutra_state', JSON.stringify({...S, data:[], accounts:[], _rev:null, _comp:null, _exec:{}, _otim:null, _intraday:null, _funis:null, _topAds:null, _topPub:null, _crossover:null, _crossoverRate:null, _crossoverTipos:null, _crossoverCAC:null, _pesquisa:null, _sheet:null, _sheetLoading:false, _refData:null, _critAnalise:null, _refLoading:false, _revFunilLoading:false, _diag:null, _diagLoading:false, _gsSending:false, _directApi:null, _directLoading:false, _sessaoApi:null, _sessaoLoading:false, _rcApi:null, _rcLoading:false, _tfLeads:null, _tfLoading:false, _geralRev:null, _geralRevLoading:false, _resumo:null, _resumoLoading:null, _campCache:null, _contasBarradas:{}, _arqCache:null, _arqContas:null, _vendas:null, _funil:null, _funilLoading:false, _funilErro:null, _pitch:null, _pitchLoading:false, _pitchErro:null, _vsl:null, _vslLoading:false, _vslErro:null, _topAdsLoading:false, _topAdsProg:null, _pitchMeta:null, _pitchMetaLoading:false, _pitchMetaErro:null, _pitchMetaProg:null, _pitchMetaInicio:null, _pitchMetaFalta:null, _pitchMetaTotal:0, _pitchMetaErros:null, _pitchStatus:null, _pitchCriativo:null, _criativoAberto:null, refreshing:false})); }catch(e){} }
 
 // Reaproveita tokens do monitor (mam_state) e da automação (maa_state)
 // A tela original puxava os tokens do monitor e da automação do IniciAmazon
@@ -1519,11 +1544,11 @@ function _contaDoInsight(r){
 // deles junto. É o que permite dizer "pausado" nas três abas do Detalhamento
 // sem varrer conta nenhuma. O endpoint de insights não traz effective_status.
 async function _statusDosAds(ids, tok){
-  const out={ad:{}, adset:{}, camp:{}};
+  const out={ad:{}, adset:{}, camp:{}, criativo:{}};
   for(let i=0;i<ids.length;i+=50){
     const lote=ids.slice(i,i+50);
     const url=GQL+'/?ids='+encodeURIComponent(lote.join(','))+
-      '&fields='+encodeURIComponent('id,effective_status,adset{id,effective_status},campaign{id,effective_status}')+
+      '&fields='+encodeURIComponent('id,effective_status,adset{id,effective_status},campaign{id,effective_status},creative{id,thumbnail_url,image_url,video_id}')+
       '&access_token='+encodeURIComponent(tok);
     let j; try{ j=await _fetchJsonPrazo(url, 45000); }catch(e){ continue; }
     if(!j || j.error) continue;
@@ -1532,6 +1557,9 @@ async function _statusDosAds(ids, tok){
       if(o.effective_status) out.ad[String(id)]=o.effective_status;
       if(o.adset && o.adset.id) out.adset[String(o.adset.id)]=o.adset.effective_status||'';
       if(o.campaign && o.campaign.id) out.camp[String(o.campaign.id)]=o.campaign.effective_status||'';
+      const cr=o.creative||{};
+      const mini=cr.thumbnail_url||cr.image_url||'';
+      if(mini) out.criativo[String(id)]={ mini, video:!!cr.video_id };
     });
   }
   return out;
@@ -1603,7 +1631,7 @@ async function carregarMetaDosAds(){
     const alcancados=Object.keys(mapa);
     if(alcancados.length){
       prog('lendo o estado de '+alcancados.length+' anúncio(s)');
-      const st={ad:{}, adset:{}, camp:{}};
+      const st={ad:{}, adset:{}, camp:{}, criativo:{}};
       for(const tk of toks){
         const faltamSt=alcancados.filter(id=>!st.ad[id]);
         if(!faltamSt.length) break;
@@ -1611,8 +1639,10 @@ async function carregarMetaDosAds(){
         Object.assign(st.ad, parcial.ad);
         Object.assign(st.adset, parcial.adset);
         Object.assign(st.camp, parcial.camp);
+        Object.assign(st.criativo, parcial.criativo);
       }
       S._pitchStatus=st;
+      S._pitchCriativo=st.criativo;
     }
 
     // A receita por anúncio sai do MESMO payload (actions e action_values já
@@ -2544,7 +2574,85 @@ function render(){
   [...document.querySelectorAll('.tbl-wrap')].forEach((el,i)=>{ if(_tops[i]){ el.scrollTop=_tops[i].t; el.scrollLeft=_tops[i].l; } });
   if(S.view!=='criativos' && S.view!=='geral' && currentFunnel().sheet) agendarSheetCharts();
   renderBulkBar();
+  renderCriativo();
 }
+/**
+ * Visualizador do criativo.
+ *
+ * Usa o iframe oficial de prévia do Meta, que é o único jeito de ver o vídeo
+ * tocando: pedir /{video_id}?fields=source volta negado para o token (erro
+ * 10). Quando o iframe não vem, cai na imagem do criativo, que é parada mas
+ * já responde "qual anúncio é esse".
+ */
+async function abrirCriativo(adId, tokenId, nome){
+  S._criativoAberto={adId, tokenId, nome, carregando:true};
+  render();
+  const tok=getTokenById(tokenId)||getTokenById(((S.accounts||[])[0]||{})._tokenId)||((S.tokens||[])[0]||{}).token;
+  let src='', img='';
+  try{
+    const p=await api(`/${adId}/previews`,{ad_format:'MOBILE_FEED_STANDARD'},tok);
+    const body=((p.data||[])[0]||{}).body||'';
+    const m=body.match(/src="([^"]+)"/);
+    if(m) src=m[1].replace(/&amp;/g,'&');
+  }catch(e){ /* cai na imagem */ }
+  if(!src){
+    try{
+      const c=await api(`/${adId}`,{fields:'creative{thumbnail_url,image_url}'},tok);
+      const cr=(c&&c.creative)||{}; img=cr.image_url||cr.thumbnail_url||'';
+    }catch(e){}
+    if(!img) img=((S._pitchCriativo||{})[String(adId)]||{}).mini||'';
+  }
+  // Enquanto carregava, pode ter sido fechado ou trocado por outro.
+  if(!S._criativoAberto || S._criativoAberto.adId!==adId) return;
+  S._criativoAberto={adId, tokenId, nome, src, img};
+  render();
+}
+function fecharCriativo(ev){
+  // Clique dentro da caixa não fecha; só no fundo escuro ou no X.
+  if(ev && ev.target && ev.target.id!=='criativo-box' && !ev.target.classList.contains('fechar')) return;
+  S._criativoAberto=null; render();
+}
+function renderCriativo(){
+  let box=document.getElementById('criativo-box');
+  const c=S._criativoAberto;
+  if(!c){ if(box) box.remove(); return; }
+  if(!box){ box=document.createElement('div'); box.id='criativo-box';
+    box.onclick=fecharCriativo; document.body.appendChild(box); }
+  const corpo = c.carregando
+    ? `<div class="empty" style="width:300px"><span class="loading"></span> abrindo o criativo…</div>`
+    : (c.src ? `<iframe src="${esc(c.src)}" scrolling="no"></iframe>`
+      : (c.img ? `<img src="${esc(c.img)}" alt="criativo">`
+        : `<div class="empty" style="width:300px">O Meta não devolveu prévia para este anúncio.</div>`));
+  box.innerHTML=`<div class="cx" onclick="event.stopPropagation()">
+    <button class="fechar" onclick="fecharCriativo(event)" title="Fechar (Esc)">×</button>
+    <div class="mini" style="text-transform:none;margin:0 26px 8px 2px;max-width:340px;line-height:1.35">${esc(c.nome||('anúncio '+c.adId))}</div>
+    ${corpo}
+    <div class="mini sublin-id" style="margin-top:8px">ID <span style="user-select:all">${esc(c.adId)}</span> · prévia gerada pelo Meta</div>
+  </div>`;
+}
+// Esc fecha. Registrado uma vez só, no carregamento da página.
+document.addEventListener('keydown', e=>{ if(e.key==='Escape' && S._criativoAberto){ S._criativoAberto=null; render(); } });
+
+/**
+ * Célula de nome com a miniatura do criativo ao lado. `dentro` é o HTML que
+ * já ia na célula; a miniatura entra à esquerda sem mexer no resto.
+ */
+function celNome(adId, dentro){
+  const c=(S._pitchCriativo||{})[String(adId)];
+  const abre=`abrirCriativoDaCelula('${esc(String(adId))}', this)`;
+  const thumb = c && c.mini
+    ? `<img class="mini-cri" src="${esc(c.mini)}" loading="lazy" title="Ver o criativo" onclick="${abre}">`
+    : `<div class="mini-cri mini-vazia" title="Ver o criativo" onclick="${abre}">▶</div>`;
+  return `<div class="cel-nome">${thumb}<div class="txt">${dentro}</div></div>`;
+}
+// O título do visualizador sai do próprio DOM, em vez de carregar o texto do
+// anúncio por todas as camadas que montam a tabela.
+function abrirCriativoDaCelula(adId, el){
+  const cel=el.closest('td');
+  const nome=cel ? (cel.innerText||'').split('\n')[0].trim() : '';
+  abrirCriativo(adId, null, nome);
+}
+
 function renderBulkBar(){
   // Barra flutuante de ações em massa
   let bar=document.getElementById('bulk-bar');
@@ -5023,7 +5131,8 @@ function renderPitchPorAnuncio(A){
       criativo que traz curioso de criativo que traz comprador.
       <b>Clique no título de qualquer coluna para ordenar por ela</b>, e de novo para inverter.
       Nome e campanha cortados mostram o texto inteiro ao passar o mouse.
-      Na linha agrupada, o <b style="color:#7b2ff7">▸</b> abre os números de cada subida separada.</div>
+      Na linha agrupada, o <b style="color:#7b2ff7">▸</b> abre os números de cada subida separada.
+      <b>Clique na miniatura</b> para ver o criativo rodando, pela prévia do próprio Meta.</div>
     ${aviso}${semMeta}
     <div class="row" style="margin-bottom:10px;gap:6px">
       <label style="display:flex;align-items:center;gap:5px;text-transform:none;font-size:13px;font-weight:600;color:#1c1e21;margin:0;cursor:pointer"
@@ -5072,9 +5181,10 @@ function renderPitchPorAnuncio(A){
       const ids = filho ? [l.id] : (l.ids||[l.id]);
       return `<tr class="${filho?'linha-filha':''}">
       <td style="text-align:left;line-height:1.4;max-width:300px;${filho?'padding-left:26px':''}">
+        ${celNome(ids[0]||l.id, `
         <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(l.nome||('anúncio '+l.id))}">${grupo?`<span onclick="togglePitchGrupo('${esc(l.id)}')" title="${aberto?'Fechar':'Ver cada subida separada'}" style="cursor:pointer;user-select:none;color:#7b2ff7;font-weight:700;display:inline-block;width:14px">${aberto?'▾':'▸'}</span>`:(filho?'<span style="opacity:.35">↳ </span>':'')}${l.nome?esc(l.nome):`<span class="mini">(nome não veio do Meta)</span>`}</div>
         ${l.campanha?`<div class="mini sublin" title="${esc(l.campanha)}">${grupo?`<b style="color:#7b2ff7">${l.ids.length} subidas</b> · `:''}${esc(l.campanha)}</div>`:''}
-        <div class="mini sublin-id" title="${esc(ids.join('  '))}"><span style="user-select:none">ID </span>${ids.map(x=>`<span style="user-select:all" title="Clique para selecionar só o número">${esc(x)}</span>`).join('<span style="user-select:none"> · </span>')}</div></td>
+        <div class="mini sublin-id" title="${esc(ids.join('  '))}"><span style="user-select:none">ID </span>${ids.map(x=>`<span style="user-select:all" title="Clique para selecionar só o número">${esc(x)}</span>`).join('<span style="user-select:none"> · </span>')}</div>`)}</td>
       <td class="num">${l.gasto?fmtMoney0(l.gasto):'—'}</td>
       <td class="num">${l.impressoes?fmtNum(l.impressoes):'—'}</td>
       <td class="num">${l.cpm?fmtMoney0(l.cpm):'—'}</td>
@@ -6372,9 +6482,9 @@ function perpDetailCard(){
     const marco=(n,pct)=>`<td class="num">${fmtNum(n)}${pct!=null?`<div class="mini sublin" style="text-align:right">${pct>=10?pct.toFixed(0):pct.toFixed(1)}%</div>`:''}</td>`;
     return `<tr${S._sel&&S._sel[r.id]?' class="linha-sel"':''}>
       <td style="width:28px"><input type="checkbox" ${S._sel&&S._sel[r.id]?'checked':''} onclick="toggleSel('${esc(r.id)}',event)" style="cursor:pointer;width:16px;height:16px;accent-color:#7b2ff7"></td>
-      <td style="text-align:left;max-width:320px;line-height:1.35">
+      <td style="text-align:left;max-width:320px;line-height:1.35">${(nivel==='anuncio'?celNome:(a,b)=>b)(r.id, `
         <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(r.name)}">${esc(r.name)}${olho}</div>
-        <div class="mini sublin-id"><span style="user-select:none">ID </span><span style="user-select:all">${esc(r.id||'—')}</span></div></td>
+        <div class="mini sublin-id"><span style="user-select:none">ID </span><span style="user-select:all">${esc(r.id||'—')}</span></div>`)}</td>
       <td style="text-align:left">${_selo(r)}</td>
       <td class="num">${mS(r.spend)}</td>
       <td class="num">${fmtNum(r.impr)}</td>
