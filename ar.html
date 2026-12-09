@@ -2770,7 +2770,7 @@ async function _midiasDoAnuncio(adId, tokenId){
   }
 
   if(S._criativoAberto && S._criativoAberto.adId===adId) S._criativoAberto.bruto=bruto;
-  return thumb ? [{tipo:'thumb', url:thumb, id:'thumb'}] : [];
+  return [];
 }
 
 /** Nome de arquivo que dá para achar depois, sem caractere que o sistema recuse. */
@@ -2919,12 +2919,19 @@ function _botoesBaixar(c){
   if(c.midias==null) return `<div class="mini" style="margin-top:10px"><span class="loading"></span> procurando o arquivo…</div>`;
   const uteis=c.midias.filter(m=>m.url||m.link);
   if(!uteis.length){
+    // Erro 10 quer dizer que o arquivo existe e está fora de alcance por
+    // permissão, não que o anúncio não tenha criativo. São coisas diferentes
+    // e a tela precisa dizer qual é.
+    const semPermissao=(c.passos||[]).some(p=>/pages_read_engagement|\(10\)|#10/.test(p));
     const err=(c.midias.find(m=>m.erro)||{}).erro;
-    return `<div class="mini" style="margin-top:10px;text-transform:none;line-height:1.5">
-      Não consegui chegar no arquivo deste anúncio${err?`: ${esc(err)}`:''}.
-      Dá para salvar pelo Gerenciador de Anúncios.</div>${_linksExternos(c)}${_linkBruto(c)}`;
+    const texto = semPermissao
+      ? `O arquivo deste anúncio está dentro de uma publicação da página, e o token não tem a
+         permissão <b>pages_read_engagement</b> para ler publicação. Pelos links abaixo a permissão
+         não faz falta.`
+      : `Não consegui chegar no arquivo deste anúncio${err?`: ${esc(err)}`:''}. Use os links abaixo.`;
+    return `<div class="mini" style="margin-top:10px;text-transform:none;line-height:1.5">${texto}</div>${_linksExternos(c)}${_linkBruto(c)}`;
   }
-  const rot=m=>m.tipo==='video'?'Baixar vídeo':(m.tipo==='thumb'?'Baixar miniatura (64px)':'Baixar imagem');
+  const rot=m=>m.tipo==='video'?'Baixar vídeo':'Baixar imagem';
   const botoes=c.midias.map((m,i)=>{
     if(!m.url && !m.link) return '';
     const n=uteis.length>1?` ${i+1}`:'';
@@ -2939,21 +2946,7 @@ function _botoesBaixar(c){
     return `<button class="btn ${e==='salvo'?'btn-gray':'btn-purple'} btn-sm" onclick="baixarMidia(${i})"
       ${e==='baixando'?'disabled':''}>${txt}</button>`;
   }).join('');
-  const soThumb = c.midias.length===1 && c.midias[0].tipo==='thumb';
-  // Erro 10 na publicação quer dizer que o arquivo existe e está fora de
-  // alcance por permissão, não que o anúncio não tenha criativo. São coisas
-  // diferentes e a tela precisa dizer qual é.
-  const semPermissao = (c.passos||[]).some(p=>/pages_read_engagement|\(10\)|#10/.test(p));
-  const avisoThumb = !soThumb ? ''
-    : semPermissao
-      ? `<div class="mini" style="margin-top:6px;text-transform:none;line-height:1.5">
-          O arquivo deste anúncio está dentro de uma publicação da página, e o token não tem
-          a permissão <b>pages_read_engagement</b> para ler publicação. Por isso só sobrou a miniatura.
-          Os links abaixo abrem o anúncio onde a permissão não faz falta.</div>`
-      : `<div class="mini" style="margin-top:6px;text-transform:none;line-height:1.5">
-          Só achei a miniatura de 64px deste anúncio, que não é o criativo.
-          Os links abaixo abrem o arquivo cheio.</div>`;
-  const aviso = avisoThumb + (c.midias.some(m=>m.estado==='aba')
+  const aviso = (c.midias.some(m=>m.estado==='aba')
     ? `<div class="mini" style="margin-top:6px;text-transform:none;line-height:1.5">
         O servidor do Meta não deixou salvar direto, então abri numa aba.
         De lá, botão direito no vídeo e "Salvar vídeo como".</div>` : '');
