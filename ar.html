@@ -4650,10 +4650,39 @@ async function arRpc(nome, corpo){
  * em vez de mostrar tudo zerado, que faria a árvore mandar desativar todas as
  * campanhas (é o mesmo defeito que o cabeçalho deste arquivo descreve).
  */
+/**
+ * Quantas vendas CONFIRMADAS existem para o produto escolhido no topo.
+ *
+ * O automático olhava o total do período inteiro, de todos os produtos
+ * juntos. Isso funcionava com um produto só. Com dois, e com checkouts
+ * diferentes, vira armadilha: basta o CogniClear ter uma venda pelo H&W para
+ * a tela inteira passar para "comissão real", e aí o Memovance, cujo checkout
+ * é a Paggins e ainda não manda postback nenhum, aparece com receita zero e
+ * ROAS zero. É exatamente o defeito que o cabeçalho deste arquivo descreve:
+ * a árvore de decisão lê zero, acha que é prejuízo e manda cortar campanha que
+ * está vendendo.
+ *
+ * Então a pergunta passa a ser por produto: existe venda confirmada DESTE
+ * produto? Se não existe, a tela usa o pixel para ele, mesmo que outro produto
+ * já tenha comissão chegando.
+ */
+function vendasConfirmadasAqui(){
+  const v=S._vendas;
+  if(!v || !v.total) return 0;
+  const prod=(S.produto||'').trim();
+  if(!prod) return v.total.vendas||0;
+  let n=0;
+  (S.data||[]).forEach(r=>{
+    if(produtoDaCampanha(r.name)!==prod) return;
+    const x=(v.byCampaign||{})[String(r.id)];
+    if(x) n += x.total||0;
+  });
+  return n;
+}
 function fonteAtiva(){
   if(S.fonteReceita === 'pixel') return 'pixel';
   if(S.fonteReceita === 'hw') return 'hw';
-  return (S._vendas && S._vendas.total && S._vendas.total.vendas > 0) ? 'hw' : 'pixel';
+  return vendasConfirmadasAqui() > 0 ? 'hw' : 'pixel';
 }
 function setFonteReceita(f){
   S.fonteReceita = f;
@@ -4732,14 +4761,27 @@ function renderFonteReceita(){
     : t.vendas
       ? `<b>${fmtNum(t.vendas)}</b> venda(s) no período, <b>${fmtMoney0(t.receita)}</b> de comissão` +
         (t.reembolsos?` · <span style="color:#c5221f">${t.reembolsos} reembolso(s), ${fmtMoney0(t.valorReembolsado)}</span>`:'')
-      : `nenhuma venda registrada ainda no período. Enquanto o H&W não mandar a primeira, a tela usa o pixel.`;
+      : `nenhuma venda registrada ainda no período. Enquanto o checkout não mandar a primeira, a tela usa o pixel.`;
+  // Com produtos em checkouts diferentes, o estado geral não conta a história
+  // do produto que está na tela. Esta linha conta.
+  const prodAtual=(S.produto||'').trim();
+  const nAqui=vendasConfirmadasAqui();
+  const porProduto = (prodAtual && !v.erro)
+    ? `<div class="mini" style="text-transform:none;width:100%;margin-top:2px;line-height:1.5">
+        ${nAqui
+          ? `Do <b>${esc(prodAtual)}</b>: ${fmtNum(nAqui)} venda(s) confirmada(s) no período.`
+          : `O <b>${esc(prodAtual)}</b> não tem venda confirmada no período, então ele usa o pixel
+             mesmo que outro produto já esteja com comissão chegando. Checkout fora do H&W
+             (Paggins, por exemplo) só passa a contar aqui depois que o postback dele estiver ligado.`}</div>`
+    : '';
   return `<div class="row" style="margin-top:10px;gap:6px;align-items:center;flex-wrap:wrap">
     <span class="mini" style="font-weight:700">Receita:</span>
     ${chip('auto','Automático','Comissão real quando existir, pixel enquanto não houver venda')}
     ${chip('hw','Comissão real (H&W)','Só o que o checkout confirmou')}
     ${chip('pixel','Pixel do Meta','Estimativa de atribuição do próprio Meta')}
     <span class="mini" style="text-transform:none;margin-left:4px">
-      usando <b>${f==='hw'?'comissão real do H&amp;W':'pixel do Meta'}</b> · ${estado}</span>
+      usando <b>${f==='hw'?'comissão real do checkout':'pixel do Meta'}</b> · ${estado}</span>
+    ${porProduto}
   </div>`;
 }
 
