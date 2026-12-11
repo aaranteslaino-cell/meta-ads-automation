@@ -5378,6 +5378,39 @@ function _errosDoMeta(){
     `<div>↳ <b>${esc(String(e[k]))}</b> anúncio(s): ${esc(k)}</div>`).join('')+'</div>';
 }
 
+/**
+ * Deixa passar só os anúncios do produto escolhido no topo.
+ *
+ * O VTurb agrupa audiência por PLAYER, e um player pode servir dois produtos:
+ * a VSL "Elon Musk Reveals The Honey-And-Vicks Trick" roda para CogniClear e
+ * para Memovance ao mesmo tempo. Então filtrar player, como o funil faz, não
+ * basta: pelo player compartilhado entram anúncios do outro produto, e a
+ * tabela mostrava campanha COGNICLEAR numa tela filtrada em Memovance, com as
+ * compras dela somando por cima.
+ *
+ * A leitura por anúncio, essa sim, dá para cercar com precisão: o utm_content
+ * é o ID do anúncio, o anúncio tem campanha, e o produto é o quarto campo do
+ * nome da campanha. É a mesma régua do gasto e das compras, que já respeitavam
+ * o chip desde sempre.
+ *
+ * Anúncio que o Meta não devolveu fica (não dá para atribuir e cortar calado
+ * sumiria com criativo de verdade), e o card diz quantos são.
+ */
+function _adsDoProduto(todos){
+  const prod=(S.produto||'').trim();
+  if(!prod) return {ids:todos, fora:0, semDono:0};
+  const meta=S._pitchMeta||{};
+  const ids=[]; let fora=0, semDono=0;
+  todos.forEach(id=>{
+    const a=meta[String(id)];
+    const dono=a ? produtoDaCampanha(a.campaign_name||'') : '';
+    if(!a || !dono){ semDono++; ids.push(id); return; }
+    if(dono!==prod){ fora++; return; }
+    ids.push(id);
+  });
+  return {ids, fora, semDono};
+}
+
 function renderPitchPorAnuncio(A){
   const _jan=sheetWindow();
   const cab=`<h2>🎯 Quem chega no pitch, por anúncio
@@ -5390,7 +5423,9 @@ function renderPitchPorAnuncio(A){
   if(S._pitch==null){ setTimeout(carregarPitchPorAnuncio,0);
     return `<div class="card">${cab}<div class="empty"><span class="loading"></span> Carregando…</div></div>`; }
 
-  const P=S._pitch, ids=Object.keys(P.porAd||{});
+  const P=S._pitch;
+  const cerca=_adsDoProduto(Object.keys(P.porAd||{}));
+  const ids=cerca.ids;
   if(!ids.length) return `<div class="card">${cab}<div class="empty">
     O VTurb não devolveu audiência por anúncio neste período.
     ${P.players?`Foram consultados ${P.players} player(s) com tráfego.`:'Nenhum player teve tráfego na janela.'}
@@ -5659,8 +5694,44 @@ function renderPitchPorAnuncio(A){
   </div>`;
 }
 
+/**
+ * Degraus da VSL recontados anúncio a anúncio, quando dá.
+ *
+ * A soma por player não consegue separar produto: um player que serve
+ * CogniClear e Memovance entrega os dois juntos, e aí "deu play" ficava inchado
+ * embaixo do gasto de um produto só. A tabela por anúncio tem o mesmo dado
+ * quebrado por utm_content, que é o ID do anúncio, e de lá dá para chegar na
+ * campanha e no produto.
+ *
+ * Então, quando a tabela por anúncio já carregou E existe produto escolhido, os
+ * degraus do VTurb passam a sair dela. Assim os dois cards contam a mesma
+ * gente, que é o que estava quebrado: o funil dizia 2 compras (filtrado por
+ * produto) e a tabela listava 3 (sem filtro).
+ *
+ * Sem produto escolhido, ou antes da tabela carregar, segue a soma por player.
+ */
+function _funilPorAnuncio(){
+  if(!(S.produto||'').trim()) return null;
+  const P=S._pitch;
+  if(!P || !P.porAd || !Object.keys(P.porAd).length) return null;
+  const cerca=_adsDoProduto(Object.keys(P.porAd));
+  let plays=0, pitch=0, cliques=0;
+  cerca.ids.forEach(id=>{
+    const v=P.porAd[id]||{};
+    plays   += v.plays||0;
+    pitch   += v.pitch||0;
+    cliques += v.cliques||0;
+  });
+  return {plays, pitch, cliques, ads:cerca.ids.length, foraAds:cerca.fora};
+}
+
 function renderFunilCompleto(A){
-  const T=A.T, f=S._funil;
+  const T=A.T;
+  // O recorte por anúncio, quando existe, substitui só os três degraus do
+  // VTurb. O resto do objeto (temPitch, nomes dos players, erro) continua vindo
+  // do carregamento normal.
+  const porAd=_funilPorAnuncio();
+  const f=S._funil ? (porAd ? Object.assign({}, S._funil, porAd) : S._funil) : S._funil;
   const cab=`<h2>🪜 Funil completo <span class="mini" style="text-transform:none">do anúncio à venda · ${A.days} dia(s)</span>
     <button class="btn btn-gray btn-sm" style="float:right;padding:4px 10px" onclick="recarregarFunil()">↻ Atualizar</button></h2>`;
 
@@ -5753,7 +5824,11 @@ function renderFunilCompleto(A){
   const vslsContadas = (!semVturb && f.nomes && f.nomes.length)
     ? `<div class="mini" style="margin-top:8px;text-transform:none;line-height:1.5">
         Degraus da VSL lidos de: <b>${f.nomes.map(n=>esc(n)).join('</b>, <b>')}</b>.
-        ${f.fora?`${f.fora} player de outro produto ficou de fora do filtro do topo.`:''}</div>`
+        ${f.fora?`${f.fora} player de outro produto ficou de fora do filtro do topo. `:''}
+        ${porAd
+          ? `Contados anúncio a anúncio (${fmtNum(porAd.ads)} anúncio(s) deste produto${
+              porAd.foraAds?`, ${porAd.foraAds} de outro produto fora`:''}), para bater com a tabela de baixo.`
+          : `Somados por player. Um player que serve mais de um produto entra inteiro, então este número é teto.`}</div>`
     : '';
   const avisoVturb = semVturb
     ? `<div class="mini" style="margin-top:8px;color:#b08900;text-transform:none">
