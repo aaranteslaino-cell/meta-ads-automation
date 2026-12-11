@@ -422,12 +422,13 @@ if(typeof S.produto !== 'string') S.produto = '';
 // texto que o identifica dentro do nome da campanha.
 const PRODUTOS_DE_FABRICA = [
   {nome:'CogniClear', match:'COGNICLEAR'},
-  {nome:'Erevanton',  match:'EREVANTON'}
+  {nome:'Erevanton',  match:'EREVANTON'},
+  {nome:'Memovance',  match:'MEMOVANCE'}
 ];
 // VERSAO_PRODUTOS sobe quando um produto novo entra na lista de fábrica. Quem
 // já tinha lista salva recebe os novos UMA vez, sem perder o que configurou na
 // mão nem ganhar de volta o que apagou de propósito.
-const VERSAO_PRODUTOS = 2;
+const VERSAO_PRODUTOS = 3;
 if(!Array.isArray(S.produtos) || !S.produtos.length){
   S.produtos = PRODUTOS_DE_FABRICA.slice();
   S.versaoProdutos = VERSAO_PRODUTOS;
