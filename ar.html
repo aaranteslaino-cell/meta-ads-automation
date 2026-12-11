@@ -4618,11 +4618,17 @@ function drawSheetCharts(){
   }
 }
 function shBarOpts(){return {maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{position:'top'}},scales:{y:{position:'left',ticks:{callback:v=>'R$'+v}},y1:{position:'right',grid:{drawOnChartArea:false}}}};}
-// ── Vendas reais · checkout H&W ─────────────────────────────────────────────
+// ── Vendas reais · checkouts H&W e Paggins ──────────────────────────────────
 //
-// As vendas chegam por postback do H&W numa Edge Function e ficam no Supabase
-// PRÓPRIO desta operação (projeto ar-nutra). Nada aqui toca o banco do
-// IniciAmazon.
+// As vendas chegam por postback numa Edge Function e ficam no Supabase PRÓPRIO
+// desta operação (projeto ar-nutra). Nada aqui toca o banco do IniciAmazon.
+//
+// São DOIS checkouts, um por produto: o CogniClear fecha no H&W
+// (função hw-webhook) e o Memovance fecha na Paggins (função paggins-webhook).
+// As duas gravam na mesma tabela `vendas`, cada uma marcando a coluna `origem`,
+// e a RPC soma as duas sem saber a diferença. Por isso a tela não precisa
+// escolher checkout: ela escolhe PRODUTO, e a receita daquele produto vem de
+// onde quer que o postback dele tenha chegado.
 //
 // Esta chave é PÚBLICA de propósito: ela só enxerga o que a política de acesso
 // do banco permite, que é leitura das vendas. Escrever só a Edge Function
@@ -4723,7 +4729,7 @@ async function fetchVendas(){
     });
     S._vendas = out;
   }catch(e){
-    console.warn('[vendas H&W]', e && e.message);
+    console.warn('[vendas checkout]', e && e.message);
     S._vendas = Object.assign({}, vazio, {erro:(e&&e.message)||String(e)});
   }
 }
@@ -4777,7 +4783,7 @@ function renderFonteReceita(){
   return `<div class="row" style="margin-top:10px;gap:6px;align-items:center;flex-wrap:wrap">
     <span class="mini" style="font-weight:700">Receita:</span>
     ${chip('auto','Automático','Comissão real quando existir, pixel enquanto não houver venda')}
-    ${chip('hw','Comissão real (H&W)','Só o que o checkout confirmou')}
+    ${chip('hw','Comissão real','Só o que o checkout confirmou, somando H&W e Paggins')}
     ${chip('pixel','Pixel do Meta','Estimativa de atribuição do próprio Meta')}
     <span class="mini" style="text-transform:none;margin-left:4px">
       usando <b>${f==='hw'?'comissão real do checkout':'pixel do Meta'}</b> · ${estado}</span>
