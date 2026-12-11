@@ -5067,7 +5067,8 @@ async function carregarFunil(){
     // pitch só vale quando ao menos um player tem o pitch configurado; com
     // pitch_time zero o VTurb devolve "todo mundo passou", que é falso
     const temPitch=linhas.some(l=>l.pitch>0);
-    S._funil={plays, pitch, cliques, responderam, temPitch, players:linhas.length};
+    S._funil={plays, pitch, cliques, responderam, temPitch, players:linhas.length,
+              nomes:linhas.map(l=>l.nome||l.id), fora:S._playersFora||0};
   }catch(e){ S._funilErro=(e&&e.message)||String(e); }
   S._funilLoading=false; render();
 }
@@ -5132,7 +5133,30 @@ async function playersComTrafego(ini, fim){
       }
     }catch(e){ /* player que não responde não entra */ }
   }
-  return out;
+  return _playersDoProduto(out);
+}
+
+/**
+ * Deixa passar só a VSL do produto escolhido no topo.
+ *
+ * O gasto, as impressões e o checkout já respeitam o chip de produto, porque
+ * saem das campanhas e o produto é o quarto campo do nome. Os degraus da VSL
+ * não respeitavam: somavam todo player com audiência. Com um produto só na
+ * operação isso não aparecia. Com dois rodando ao mesmo tempo passa a mentir,
+ * porque o play do Memovance entra embaixo do gasto do CogniClear.
+ *
+ * O nome do player carrega o produto do mesmo jeito que o nome da campanha,
+ * então vale a mesma lista do chip. Player cujo nome não cita produto nenhum
+ * continua entrando: não dá para atribuir, e cortar calado sumiria com VSL de
+ * verdade. O card diz quais contou.
+ */
+function _playersDoProduto(lista){
+  const prod=(S.produto||'').trim();
+  S._playersFora=0;
+  if(!prod) return lista;
+  const fora=lista.filter(p=>{ const d=produtoDaCampanha(p.nome); return d && d!==prod; });
+  S._playersFora=fora.length;
+  return lista.filter(p=>fora.indexOf(p)<0);
 }
 
 // ── Quem chega no pitch, por anúncio ────────────────────────────────────────
@@ -5676,6 +5700,13 @@ function renderFunilCompleto(A){
     </div>`;
   }).join('');
 
+  // Com mais de um produto na operação é preciso dizer de qual VSL saíram os
+  // dois degraus do meio, senão o número fica sem dono.
+  const vslsContadas = (!semVturb && f.nomes && f.nomes.length)
+    ? `<div class="mini" style="margin-top:8px;text-transform:none;line-height:1.5">
+        Degraus da VSL lidos de: <b>${f.nomes.map(n=>esc(n)).join('</b>, <b>')}</b>.
+        ${f.fora?`${f.fora} player de outro produto ficou de fora do filtro do topo.`:''}</div>`
+    : '';
   const avisoVturb = semVturb
     ? `<div class="mini" style="margin-top:8px;color:#b08900;text-transform:none">
         Os dois degraus da VSL estão vazios porque o VTurb não respondeu para este período.</div>`
@@ -5713,6 +5744,7 @@ function renderFunilCompleto(A){
         Tirei esses degraus da conta de conversão e do diagnóstico abaixo, senão eles apontariam para o lugar errado.
         Vale conferir se o pixel está disparando na página da VSL.</div></div>`:''}
     ${avisoVturb}
+    ${vslsContadas}
     ${(T.reach>0 && A.rows.length>1)?`<div class="mini" style="margin-top:6px;color:#b08900;text-transform:none">
       O <b>alcance</b> está somado entre ${A.rows.length} campanhas, e alcance não se soma: quem foi alcançado por duas
       delas conta duas vezes. Leia como teto, não como número de pessoas distintas.</div>`:''}
