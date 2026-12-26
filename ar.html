@@ -3258,8 +3258,8 @@ function renderControls(A){
       <div><label>Taxa USD→BRL</label><input style="width:90px" value="${esc(S.usdBrl)}" onchange="setCfg('usdBrl',this.value)" placeholder="5.40"></div>
     </div>
     <div class="info-box" style="margin-top:12px">💰 ${fonteAtiva()==='hw'
-      ? 'O faturamento é a <b>comissão confirmada pelo checkout H&amp;W</b>, ligada à campanha pela UTM. Reembolso e chargeback aparecem à parte e <b>não são descontados</b>: estorno de ontem não pode fazer o criativo bom de hoje parecer ruim e ser cortado por engano.'
-      : 'O faturamento é a <b>compra estimada pelo pixel do Meta</b>, não venda confirmada. Tende a ser mais otimista que o caixa. Serve bem para comparar campanha com campanha; para valor absoluto, espere a venda do checkout H&amp;W chegar.'}</div>`}
+      ? `O faturamento é a <b>comissão confirmada pelo checkout ${rotuloCheckout()}</b>, ligada à campanha pela UTM. Reembolso e chargeback aparecem à parte e <b>não são descontados</b>: estorno de ontem não pode fazer o criativo bom de hoje parecer ruim e ser cortado por engano.`
+      : `O faturamento é a <b>compra estimada pelo pixel do Meta</b>, não venda confirmada. Tende a ser mais otimista que o caixa. Serve bem para comparar campanha com campanha; para valor absoluto, espere a venda do checkout ${rotuloCheckout()} chegar.`}</div>`}
   </div>`;
 }
 
@@ -4690,6 +4690,15 @@ function fonteAtiva(){
   if(S.fonteReceita === 'hw') return 'hw';
   return vendasConfirmadasAqui() > 0 ? 'hw' : 'pixel';
 }
+// Nome do checkout que confirmou a venda, para os rótulos da tela.
+// Antes o texto era fixo "H&W", e o Memovance, que fecha na Paggins, aparecia
+// como venda da H&W. Cada produto tem o seu checkout; com "todos os produtos"
+// (ou um produto sem checkout conhecido) o rótulo fica neutro: "Checkout".
+const CHECKOUT_POR_PRODUTO = { 'Memovance': 'Paggins', 'CogniClear': 'H&amp;W' };
+function rotuloCheckout(){
+  const prod = (S.produto||'').trim();
+  return CHECKOUT_POR_PRODUTO[prod] || 'Checkout';
+}
 function setFonteReceita(f){
   S.fonteReceita = f;
   S._comp = null; S._intraday = null;
@@ -5756,7 +5765,7 @@ function renderFunilCompleto(A){
     {n:'Chegou no pitch',    v:f?f.pitch:0,   fonte:'VTurb', tem:!semVturb && !!f.temPitch, taxa:'taxa de pitch'},
     {n:'Clicou no botão',    v:f?f.cliques:0, fonte:'VTurb', tem:!semVturb},
     {n:'Iniciou checkout',   v:T.ic,     fonte:'Meta',  tem:true},
-    {n:'Comprou',            v:T.front,  fonte:(fonteAtiva()==='hw'?'H&amp;W':'pixel'), tem:true}
+    {n:'Comprou',            v:T.front,  fonte:(fonteAtiva()==='hw'?rotuloCheckout():'pixel'), tem:true}
   ];
 
   // ── Furo de medição ───────────────────────────────────────────────────────
@@ -6111,7 +6120,7 @@ function renderKPIs(A){
       : `${A.rows.length} ativas${A.pausadasCount?` + ${A.pausadasCount} pausadas c/ gasto`:''}`} · ${A.days}d</h2>
     <div class="kpis">
       <div class="kpi"><div class="k-l">Gasto</div><div class="k-v">${fmtMoney0(T.spend)}</div><div class="k-s">${fmtMoney0(T.spend/A.days)}/dia</div></div>
-      <div class="kpi"><div class="k-l">Receita${fonteAtiva()==='hw'?' · comissão H&amp;W':' · pixel do Meta'}</div><div class="k-v">${S._revFunilLoading?'<span class="loading"></span>':(semReceita?'—':fmtMoney0(funnelReceita))}</div><div class="k-s">ROAS <b style="color:${roasColor(roas)}">${fmtRoas(roas)}</b></div></div>
+      <div class="kpi"><div class="k-l">Receita${fonteAtiva()==='hw'?(' · comissão '+rotuloCheckout()):' · pixel do Meta'}</div><div class="k-v">${S._revFunilLoading?'<span class="loading"></span>':(semReceita?'—':fmtMoney0(funnelReceita))}</div><div class="k-s">ROAS <b style="color:${roasColor(roas)}">${fmtRoas(roas)}</b></div></div>
       <div class="kpi ${lucroKpiCls}"><div class="k-l">💰 Lucro</div><div class="k-v" style="color:${lucroColor}">${semReceita?'—':fmtMoney0(lucro)}</div><div class="k-s">${semReceita?'sem receita do funil':`margem ${margem!=null?margem.toFixed(0)+'%':'—'} · ${fmtMoney0(lucro/A.days)}/dia`}</div></div>
       <div class="kpi"><div class="k-l">Vendas front</div><div class="k-v">${fmtNum(T.front)}</div><div class="k-s">${fmtNum(T.total)} totais</div></div>
       <div class="kpi"><div class="k-l">CPA médio (front)</div><div class="k-v">${fmtMoney0(A.blendedCPA)}</div><div class="k-s">ticket ${fmtMoney0(T.front>0?T.receita/T.front:0)}</div></div>
@@ -6130,7 +6139,7 @@ function renderKPIs(A){
       o número que existiria aqui viria da receita sem UTM do negócio inteiro, não deste funil,
       e apareceria como lucro alto com ROAS zero. Clique em <b>Atualizar</b> para tentar de novo.</div>`:''}
     <div class="mini" style="margin-top:10px"${semReceita?' hidden':''}><b>Receita ${fmtMoney0(funnelReceita)}</b> ${fonteAtiva()==='hw'
-      ? `em comissão confirmada no checkout H&amp;W (${fmtNum(funnelVendas)} venda(s))${(S._vendas&&S._vendas.total.reembolsos)?`, com <span style="color:#c5221f">${S._vendas.total.reembolsos} reembolso(s) de ${fmtMoney0(S._vendas.total.valorReembolsado)} contados à parte, não descontados daqui</span>`:''}`
+      ? `em comissão confirmada no checkout ${rotuloCheckout()} (${fmtNum(funnelVendas)} venda(s))${(S._vendas&&S._vendas.total.reembolsos)?`, com <span style="color:#c5221f">${S._vendas.total.reembolsos} reembolso(s) de ${fmtMoney0(S._vendas.total.valorReembolsado)} contados à parte, não descontados daqui</span>`:''}`
       : 'estimada pelo pixel do Meta. Não é venda confirmada: é a atribuição do próprio Meta, que costuma ser mais generosa que o caixa'}. Gasto inclui tudo que rodou no período${A.pausadasGasto>0?` (${fmtMoney0(A.pausadasGasto)} de pausadas/desativadas)`:''}; as listas de decisão mostram só as ${A.rows.length} ativas. <b>Lucro</b> = receita − gasto em mídia (não desconta produto, imposto nem taxa de checkout).</div>
   </div>`;
 }
@@ -6175,7 +6184,7 @@ function renderAlvos(A){
       ${alvoRow('Custo por page view','','low', S.alvos.cpl, eff.cpl,'money',"setAlvo('cpl',this.value)")}
       ${alvoRow('Custo por checkout iniciado','','low', S.alvos.cic, eff.cic,'money',"setAlvo('cic',this.value)")}
     </tbody></table></div>
-    <h3 style="margin:2px 0 8px">Conversão e receita <span class="mini" style="text-transform:none">base ${fonteAtiva()==='hw'?'checkout H&amp;W, comissão confirmada':'pixel do Meta, compra estimada'} · ajuste ao seu breakeven</span></h3>
+    <h3 style="margin:2px 0 8px">Conversão e receita <span class="mini" style="text-transform:none">base ${fonteAtiva()==='hw'?('checkout '+rotuloCheckout()+', comissão confirmada'):'pixel do Meta, compra estimada'} · ajuste ao seu breakeven</span></h3>
     <div class="tbl-wrap" style="max-height:none"><table><thead>${head}</thead><tbody>
       ${alvoRow('CPA (por comprador front)','padrão = média da carteira','low', cpaShown, cpaAtual,'money',"setCfg('cpaAlvo',this.value)")}
       ${alvoRow('Ticket médio (front)','','high', S.alvos.tkm, tkm,'money',"setAlvo('tkm',this.value)")}
@@ -7556,7 +7565,7 @@ function acaoSugerida(c, B, cpaAlvo){
 function renderComparativoCard(A){
   if(S._compLoading) return `<div class="card"><div class="empty"><span class="loading"></span> Carregando comparativo 1D/2D/3D/5D…</div></div>`;
   if(!S._comp) return `<div class="card"><h2>📊 Comparativo temporal + Ações</h2>
-    <p class="sub" style="margin-bottom:10px">Gasto, faturamento e lucro por janela (hoje, 2, 3 e 5 dias), com a ação sugerida (escalar / reduzir / desativar) e botão para executar direto na conta. Puxa 5 dias diários do Meta${fonteAtiva()==='hw'?' e a comissão por janela do checkout H&amp;W':', com a compra estimada pelo pixel'}.</p>
+    <p class="sub" style="margin-bottom:10px">Gasto, faturamento e lucro por janela (hoje, 2, 3 e 5 dias), com a ação sugerida (escalar / reduzir / desativar) e botão para executar direto na conta. Puxa 5 dias diários do Meta${fonteAtiva()==='hw'?(' e a comissão por janela do checkout '+rotuloCheckout()):', com a compra estimada pelo pixel'}.</p>
     <button class="btn btn-purple" onclick="fetchComparativo()">Carregar comparativo</button></div>`;
   const byId={}; (S.data||[]).forEach(r=>byId[r.id]=r);
   // só campanhas ATIVAS agora (pausadas/desativadas já saíram, não sujam a análise)

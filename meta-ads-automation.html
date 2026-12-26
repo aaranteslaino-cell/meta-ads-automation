@@ -708,6 +708,201 @@ async function uploadVideo(file, accountId){
   return videoId;
 }
 
+// ── Mídia: sobe uma vez, usa em todo lugar ───────────────────────────────────
+//
+// O QUE ESTAVA ERRADO: o upload acontecia dentro do laço
+// conjunto → duplicata → anúncio, e o resultado caía numa variável local que
+// morria ali. Como o mesmo objeto `ad` volta a ser processado em cada conjunto,
+// o MESMO arquivo subia de novo a cada passagem, e logo depois vinha outra vez
+// a espera de processamento do vídeo (até 10 min) e outra busca de thumbnail.
+// Três conjuntos com quatro vídeos davam doze uploads e doze esperas onde
+// bastavam quatro.
+//
+// Agora o resultado fica guardado por ARQUIVO, não por anúncio: dois anúncios
+// que usam o mesmo vídeo também aproveitam um upload só. A chave inclui a conta
+// porque hash e video_id do Meta valem dentro de uma conta de anúncios, e não
+// inclui nada que sobreviva ao recarregamento da página, de propósito: hash
+// velho apontando para conta trocada seria pior que subir de novo.
+let _midiaSubida = {};   // chave do arquivo → Promise do hash / video_id
+let _videoPronto = {};   // video_id      → Promise que resolve quando está ready
+let _videoThumb  = {};   // video_id      → Promise da URL da thumbnail
+let _igResolvido = {};   // pageId|handle → Promise do id numérico do Instagram
+
+function limparCacheDeMidia(){
+  _midiaSubida = {}; _videoPronto = {}; _videoThumb = {}; _igResolvido = {};
+}
+
+const _chaveMidia = (file, acct) =>
+  acct + '|' + file.name + '|' + file.size + '|' + file.lastModified;
+
+/**
+ * Hash da imagem ou id do vídeo, subindo o arquivo só na primeira vez.
+ *
+ * Guarda a PROMESSA, não o valor: assim dois pedidos ao mesmo tempo esperam o
+ * mesmo upload em vez de disparar dois. Se falhar, a chave sai do cache para o
+ * anúncio poder tentar de novo no seu próprio passo.
+ */
+function midiaDoArquivo(file, acct, tipo){
+  const k = _chaveMidia(file, acct);
+  if(!_midiaSubida[k]){
+    _midiaSubida[k] = (tipo==='video' ? uploadVideo(file, acct) : uploadImage(file, acct))
+      .catch(e=>{ delete _midiaSubida[k]; throw e; });
+  }
+  return _midiaSubida[k];
+}
+
+/** Espera o Meta terminar de processar o vídeo. Uma vez por vídeo. */
+function esperarVideoPronto(videoId){
+  if(_videoPronto[videoId]) return _videoPronto[videoId];
+  _videoPronto[videoId] = (async () => {
+    log(`  ↳ Aguardando processamento do vídeo…`,'i');
+    let videoReady = false;
+    let lastStatus = '';
+    let consecutiveErrors = 0;
+    let waitMs = 5000; // intervalo base entre checks
+    const startTime = Date.now();
+    while(Date.now() - startTime < 600000){ // 10 min máx
+      await sleep(waitMs);
+      try{
+        const sr = await api(`/${videoId}`,'GET',{fields:'status'});
+        consecutiveErrors = 0;
+        waitMs = 5000; // reseta intervalo após sucesso
+        let status, progress;
+        if(typeof sr.status === 'string'){ status = sr.status; }
+        else { status = sr.status?.video_status; progress = sr.status?.processing_progress; }
+        status = status || 'processing';
+
+        if(status === 'ready'){
+          log(`  ↳ Vídeo processado e pronto`,'s');
+          videoReady = true;
+          break;
+        }
+        if(status === 'error'){
+          throw new Error(`Meta retornou erro no processamento: ${JSON.stringify(sr.status)}`);
+        }
+        if(status !== lastStatus){
+          const pctMsg = (progress!=null) ? ` (${progress}%)` : '';
+          log(`  ↳ Status: ${status}${pctMsg}…`,'i');
+          lastStatus = status;
+        }
+      } catch(e){
+        if(e.message.includes('processamento')) throw e;
+        // Rate limit / quota exceeded → recua MUITO
+        if(/request limit reached|rate limit|throttl|\(4\)|\(17\)|\(32\)|\(613\)/i.test(e.message)){
+          waitMs = Math.min(waitMs * 2, 60000); // exponential, máx 60s
+          log(`  ⏸ Rate limit Meta API. Esperando ${waitMs/1000}s antes de tentar novamente…`,'w');
+        } else {
+          consecutiveErrors++;
+          if(consecutiveErrors >= 3) log(`  ↳ ⚠️ Erro consultando status (${e.message}).`,'w');
+          if(consecutiveErrors >= 20) throw new Error(`Falhou ao consultar status do vídeo: ${e.message}`);
+        }
+      }
+    }
+    if(!videoReady) throw new Error('Tempo esgotado esperando processamento do vídeo (>10min). Tenta de novo em alguns minutos (Meta API com sobrecarga).');
+  })().catch(e=>{ delete _videoPronto[videoId]; throw e; });
+  return _videoPronto[videoId];
+}
+
+/** Thumbnail do vídeo. Uma busca por vídeo, mesmo que não ache. */
+function thumbDoVideo(videoId){
+  if(_videoThumb[videoId]) return _videoThumb[videoId];
+  _videoThumb[videoId] = (async () => {
+    let thumbUrl = '';
+    for(let attempt=0; attempt<10; attempt++){
+      try{
+        const tr = await api(`/${videoId}/thumbnails`,'GET',{fields:'uri,is_preferred'});
+        const thumbs = tr.data || [];
+        if(thumbs.length){
+          const preferred = thumbs.find(t=>t.is_preferred) || thumbs[0];
+          thumbUrl = preferred.uri;
+          log(`  ↳ Thumbnail obtida`,'i');
+          break;
+        }
+      } catch(e){ /* tenta de novo */ }
+      await sleep(2000);
+    }
+    if(!thumbUrl) log('  ↳ ⚠️ Thumbnail não disponível — usando padrão','w');
+    return thumbUrl;
+  })();
+  return _videoThumb[videoId];
+}
+
+/** @username do Instagram para id numérico. Uma resolução por página + handle. */
+function resolverHandleIg(pageId, bruto){
+  const handle = String(bruto||'').replace(/^@/,'').trim();
+  const k = pageId + '|' + handle.toLowerCase();
+  if(_igResolvido[k]) return _igResolvido[k];
+  _igResolvido[k] = (async () => {
+    log(`[IG] Resolvendo @${handle} para ID numérico…`,'i');
+    try{
+      // Primeiro pega a conta IG da página (necessária para Business Discovery)
+      const pageIgId = await resolveIg(pageId);
+      if(!pageIgId) throw new Error('Página sem Instagram vinculado para Business Discovery');
+      const br = await api(`/${pageIgId}`,'GET',{
+        fields:`business_discovery.username(${handle}){id,username}`
+      });
+      if(br.business_discovery?.id){
+        log(`[IG] @${handle} → ${br.business_discovery.id}`,'s');
+        return br.business_discovery.id;
+      }
+      throw new Error('Conta não encontrada via Business Discovery');
+    } catch(e){
+      throw new Error(`Não foi possível resolver "${bruto}". Use o ID numérico do Instagram (ex: 17841412345678901) ou deixe o campo vazio para detecção automática. Detalhe: ${e.message}`);
+    }
+  })().catch(e=>{ delete _igResolvido[k]; throw e; });
+  return _igResolvido[k];
+}
+
+/**
+ * Adianta TODA a mídia antes de criar qualquer coisa, três arquivos por vez.
+ *
+ * Além de subir uma vez só, isto faz as esperas de processamento correrem em
+ * paralelo: antes, cada vídeo esperava a sua vez em fila; agora os três
+ * primeiros esperam juntos, e quando a estrutura começa a ser criada a mídia
+ * em geral já está pronta.
+ *
+ * É adiantamento, não obrigação: se um arquivo falhar aqui, a subida continua
+ * e o anúncio tenta de novo no seu próprio passo, onde o erro aparece do mesmo
+ * jeito que sempre apareceu.
+ */
+async function prepararMidias(acct, ads){
+  const fila = [], vistos = new Set();
+  (ads||[]).forEach(ad=>{
+    if(ad.type==='image' && !ad.imageHash?.trim() && ad.imageFile) {
+      const k=_chaveMidia(ad.imageFile, acct);
+      if(!vistos.has(k)){ vistos.add(k); fila.push({file:ad.imageFile, tipo:'image'}); }
+    }
+    if(ad.type==='video' && !ad.videoId?.trim() && ad.videoFile) {
+      const k=_chaveMidia(ad.videoFile, acct);
+      if(!vistos.has(k)){ vistos.add(k); fila.push({file:ad.videoFile, tipo:'video'}); }
+    }
+  });
+  if(!fila.length) return;
+
+  const nVid = fila.filter(x=>x.tipo==='video').length;
+  log(`Adiantando ${fila.length} arquivo(s), até 3 ao mesmo tempo` +
+      (nVid ? `, com o processamento dos ${nVid} vídeo(s) correndo em paralelo` : '') + '…','i');
+
+  let i = 0;
+  const trabalhador = async () => {
+    while(i < fila.length && !S.stopReq){
+      const t = fila[i++];
+      try{
+        const id = await midiaDoArquivo(t.file, acct, t.tipo);
+        if(t.tipo==='video' && !S.stopReq){
+          await esperarVideoPronto(id);
+          await thumbDoVideo(id);
+        }
+      }catch(e){
+        if(e.message==='PARADA_SOLICITADA') return;
+        log(`⚠️ Não consegui adiantar "${t.file.name}": ${e.message}. Tento de novo na hora do anúncio.`,'w');
+      }
+    }
+  };
+  await Promise.all([trabalhador(), trabalhador(), trabalhador()]);
+  if(!S.stopReq) log('✓ Mídia pronta.','s');
+}
+
 // ── País ─────────────────────────────────────────────────────────────────────
 // O Meta só aceita o código ISO de duas letras. Digitar "eua" derrubava o
 // conjunto com "(#100) Invalid country code" DEPOIS da campanha já criada,
@@ -847,6 +1042,9 @@ async function run(){
 
   S.running = true;
   S.stopReq = false;
+  // Cada subida começa com o cache limpo: a conta pode ter mudado desde a
+  // última, e hash de uma conta não vale em outra.
+  limparCacheDeMidia();
 
   /**
    * A qual negócio um token pertence.
@@ -1138,6 +1336,11 @@ async function run(){
     log('✓ Anúncio aprovado no teste. Criando…','s');
   }
 
+  // Mídia primeiro. Nada foi criado ainda, então um arquivo que trave aqui não
+  // deixa campanha órfã, e o tempo de upload sai da frente da criação.
+  await prepararMidias(acct, S.ads);
+  if(pararAqui('durante o preparo das mídias')){ S.running=false; S._tokenForcado=null; render(); return; }
+
   try {
    const campDups = Math.max(1, parseInt(c.duplicateCount)||1);
 
@@ -1413,26 +1616,11 @@ async function run(){
               (adset.placements||[]).some(p=>p.startsWith('ig_'));
 
             let igActorId = ad.igActorId?.trim() || null;
-            // Se o usuário digitou @username ou texto não numérico, tenta resolver
+            // Se o usuário digitou @username ou texto não numérico, tenta resolver.
+            // São duas chamadas à API, e o mesmo @ se repete em todo conjunto,
+            // então o resultado fica guardado por página + handle.
             if(igActorId && !/^\d+$/.test(igActorId)){
-              const handle = igActorId.replace(/^@/,'').trim();
-              log(`[IG] Resolvendo @${handle} para ID numérico…`,'i');
-              try{
-                // Primeiro pega a conta IG da página (necessária para Business Discovery)
-                const pageIgId = await resolveIg(ad.pageId);
-                if(!pageIgId) throw new Error('Página sem Instagram vinculado para Business Discovery');
-                const br = await api(`/${pageIgId}`,'GET',{
-                  fields:`business_discovery.username(${handle}){id,username}`
-                });
-                if(br.business_discovery?.id){
-                  igActorId = br.business_discovery.id;
-                  log(`[IG] @${handle} → ${igActorId}`,'s');
-                } else {
-                  throw new Error('Conta não encontrada via Business Discovery');
-                }
-              } catch(e){
-                throw new Error(`Não foi possível resolver "${ad.igActorId}". Use o ID numérico do Instagram (ex: 17841412345678901) ou deixe o campo vazio para detecção automática. Detalhe: ${e.message}`);
-              }
+              igActorId = await resolverHandleIg(ad.pageId, igActorId);
             }
             // Se o usuário deixou em branco, NÃO tenta auto-resolver IG.
             // O anúncio será criado só com a página do Facebook.
@@ -1451,7 +1639,7 @@ async function run(){
 
             if(ad.type==='image'){
               let hash = ad.imageHash?.trim();
-              if(!hash && ad.imageFile) hash = await uploadImage(ad.imageFile, acct);
+              if(!hash && ad.imageFile) hash = await midiaDoArquivo(ad.imageFile, acct, 'image');
               if(!hash) throw new Error('Hash de imagem não encontrado');
 
               if(multiVariation){
@@ -1488,71 +1676,14 @@ async function run(){
 
             } else if(ad.type==='video'){
               let videoId = ad.videoId?.trim();
-              if(!videoId && ad.videoFile) videoId = await uploadVideo(ad.videoFile, acct);
+              if(!videoId && ad.videoFile) videoId = await midiaDoArquivo(ad.videoFile, acct, 'video');
               if(!videoId) throw new Error('ID do vídeo não encontrado');
 
-              // Aguarda a Meta processar o vídeo (status: ready) — até 10 minutos
-              log(`  ↳ Aguardando processamento do vídeo…`,'i');
-              let videoReady = false;
-              let lastStatus = '';
-              let consecutiveErrors = 0;
-              let waitMs = 5000; // intervalo base entre checks
-              const startTime = Date.now();
-              while(Date.now() - startTime < 600000){ // 10 min máx
-                await sleep(waitMs);
-                try{
-                  const sr = await api(`/${videoId}`,'GET',{fields:'status'});
-                  consecutiveErrors = 0;
-                  waitMs = 5000; // reseta intervalo após sucesso
-                  let status, progress;
-                  if(typeof sr.status === 'string'){ status = sr.status; }
-                  else { status = sr.status?.video_status; progress = sr.status?.processing_progress; }
-                  status = status || 'processing';
-
-                  if(status === 'ready'){
-                    log(`  ↳ Vídeo processado e pronto`,'s');
-                    videoReady = true;
-                    break;
-                  }
-                  if(status === 'error'){
-                    throw new Error(`Meta retornou erro no processamento: ${JSON.stringify(sr.status)}`);
-                  }
-                  if(status !== lastStatus){
-                    const pctMsg = (progress!=null) ? ` (${progress}%)` : '';
-                    log(`  ↳ Status: ${status}${pctMsg}…`,'i');
-                    lastStatus = status;
-                  }
-                } catch(e){
-                  if(e.message.includes('processamento')) throw e;
-                  // Rate limit / quota exceeded → recua MUITO
-                  if(/request limit reached|rate limit|throttl|\(4\)|\(17\)|\(32\)|\(613\)/i.test(e.message)){
-                    waitMs = Math.min(waitMs * 2, 60000); // exponential, máx 60s
-                    log(`  ⏸ Rate limit Meta API. Esperando ${waitMs/1000}s antes de tentar novamente…`,'w');
-                  } else {
-                    consecutiveErrors++;
-                    if(consecutiveErrors >= 3) log(`  ↳ ⚠️ Erro consultando status (${e.message}).`,'w');
-                    if(consecutiveErrors >= 20) throw new Error(`Falhou ao consultar status do vídeo: ${e.message}`);
-                  }
-                }
-              }
-              if(!videoReady) throw new Error('Tempo esgotado esperando processamento do vídeo (>10min). Tenta de novo em alguns minutos (Meta API com sobrecarga).');
-
-              // Busca thumbnail (geralmente já está disponível quando o vídeo está ready)
-              let thumbUrl = '';
-              for(let attempt=0; attempt<10; attempt++){
-                try{
-                  const tr = await api(`/${videoId}/thumbnails`,'GET',{fields:'uri,is_preferred'});
-                  const thumbs = tr.data || [];
-                  if(thumbs.length){
-                    const preferred = thumbs.find(t=>t.is_preferred) || thumbs[0];
-                    thumbUrl = preferred.uri;
-                    log(`  ↳ Thumbnail obtida`,'i');
-                    break;
-                  }
-                } catch(e){ /* tenta de novo */ }
-                await sleep(2000);
-              }
-              if(!thumbUrl) log('  ↳ ⚠️ Thumbnail não disponível — usando padrão','w');
+              // Esperar e buscar thumbnail viraram função com cache: numa
+              // segunda passagem pelo mesmo vídeo as duas voltam na hora, e
+              // normalmente o prepararMidias já resolveu as duas antes daqui.
+              await esperarVideoPronto(videoId);
+              const thumbUrl = await thumbDoVideo(videoId);
 
               if(multiVariation){
                 creativeBody = {
