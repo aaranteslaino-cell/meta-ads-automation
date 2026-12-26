@@ -2437,6 +2437,154 @@ async function carregarConjuntosExistentes(campId){
   S._destLoading=false; render();
 }
 
+// ── Nome da campanha ─────────────────────────────────────────────────────────
+//
+// O nome não é enfeite: é o que liga a campanha ao produto no painel de
+// otimização. Lá o produto sai do nome da campanha, e é por ele que o funil, a
+// receita e a VSL são filtrados. Nome fora do padrão entra no Meta sem reclamar
+// e só aparece como problema dias depois, no painel, como gasto sem dono.
+//
+// Padrão em uso:  DD/MM | BM | CONTA | PRODUTO | ESTRUTURA
+// Exemplo real:   10/12 | PROXUS - BM02 | CA03 BR | MEMOVANCE ML01 | CBO CC 1-1-5 (2)
+//
+// BM, conta e estrutura mudam pouco entre subidas, então ficam guardados e
+// voltam como sugestão. O produto vem da MESMA lista do painel: as duas
+// ferramentas moram no mesmo endereço e dividem o armazenamento do navegador.
+
+const HIST_NOME = 'maa_nome_hist';
+const lerHistNome = () => { try{ return JSON.parse(localStorage.getItem(HIST_NOME)) || {}; }catch(e){ return {}; } };
+function gravarHistNome(campo, valor){
+  const v = String(valor||'').trim();
+  if(!v) return;
+  const h = lerHistNome();
+  h[campo] = [v, ...(h[campo]||[]).filter(x=>x!==v)].slice(0,8);
+  try{ localStorage.setItem(HIST_NOME, JSON.stringify(h)); }catch(e){}
+}
+
+/** Os produtos cadastrados no painel de otimização, na ordem em que ele usa. */
+function produtosDoPainel(){
+  try{
+    const st = JSON.parse(localStorage.getItem('mao_arnutra_state'));
+    return (st && Array.isArray(st.produtos) ? st.produtos : [])
+      .map(p => (p && (p.match || p.nome)) || '').filter(Boolean);
+  }catch(e){ return []; }
+}
+
+const _normNome = x => String(x||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+
+function montarNomeCampanha(){
+  const n = S.nomeCamp || {};
+  return [n.data, n.bm, n.conta, n.produto, n.estrutura]
+    .map(x=>String(x||'').trim()).filter(Boolean).join(' | ');
+}
+
+/**
+ * Avisa quando o nome não vai ser lido pelo painel.
+ *
+ * Dois níveis diferentes, porque quebram coisas diferentes: não citar produto
+ * nenhum deixa a campanha sem dono no painel, que é grave; citar o produto fora
+ * do 4º campo funciona, mas foge do padrão e confunde quem lê a lista.
+ */
+function conferirNomeCampanha(nome){
+  const n = String(nome||'').trim();
+  if(!n) return null;
+  const prods = produtosDoPainel();
+  if(!prods.length) return null;
+  const partes = n.split('|').map(x=>x.trim());
+  const achado = prods.find(p => _normNome(n).includes(_normNome(p)));
+  if(!achado) return { nivel:'erro',
+    txt:`Este nome não cita nenhum produto da lista do painel (${prods.join(', ')}). A campanha sobe normal, mas no painel de otimização ela fica sem produto: não entra em nenhum filtro e o gasto dela aparece sem dono.` };
+  const no4 = partes.length>=4 && _normNome(partes[3]).includes(_normNome(achado));
+  if(!no4) return { nivel:'aviso',
+    txt:`O produto ("${achado}") está no nome, então o painel reconhece. Mas fora do 4º campo: o padrão é DD/MM | BM | CONTA | PRODUTO | ESTRUTURA.` };
+  if(partes.length < 5) return { nivel:'aviso',
+    txt:`O padrão tem 5 partes separadas por "|" e este nome tem ${partes.length}. Funciona, mas foge do combinado.` };
+  return null;
+}
+
+// O aviso é repintado sozinho, sem render(): um render a cada tecla tira o
+// foco do campo e o nome fica impossível de digitar.
+function htmlAvisoNome(nome){
+  const a = conferirNomeCampanha(nome);
+  if(!a) return '';
+  return `<div class="${a.nivel==='erro'?'err-box':'warn-box'}" style="margin:6px 0 0;font-size:12px;line-height:1.5">${a.nivel==='erro'?'⚠️ ':'ℹ️ '}${esc(a.txt)}</div>`;
+}
+function pintarAvisoNome(){
+  const el = $('aviso-nome');
+  if(el) el.innerHTML = htmlAvisoNome(S.camp.name);
+}
+
+function setNomeCampo(k, v){
+  S.nomeCamp = S.nomeCamp || {};
+  S.nomeCamp[k] = v;
+  saveState();
+  const pv = $('nome-preview');
+  if(pv) pv.textContent = montarNomeCampanha() || '(preencha os campos)';
+}
+
+function usarNomeMontado(){
+  const n = montarNomeCampanha();
+  if(!n){ alert('Preencha pelo menos um campo do montador.'); return; }
+  S.camp.name = n;
+  ['bm','conta','estrutura'].forEach(k=>gravarHistNome(k, (S.nomeCamp||{})[k]));
+  saveState(); render();
+}
+
+function _dataHoje(){
+  const d = new Date();
+  return String(d.getDate()).padStart(2,'0') + '/' + String(d.getMonth()+1).padStart(2,'0');
+}
+
+function buildMontadorNome(){
+  S.nomeCamp = S.nomeCamp || {};
+  if(!S.nomeCamp.data) S.nomeCamp.data = _dataHoje();
+  const n = S.nomeCamp;
+  const h = lerHistNome();
+  const prods = produtosDoPainel();
+  const aberto = S.nomeAberto !== false;
+
+  const lista = (id, vals) => vals && vals.length
+    ? `<datalist id="${id}">${vals.map(v=>`<option value="${esc(v)}">`).join('')}</datalist>` : '';
+  const campo = (k, rotulo, dica, sugestoes) => `
+    <div class="fg" style="margin-bottom:8px">
+      <label style="font-size:10px">${rotulo}</label>
+      <input value="${esc(n[k]||'')}" list="hn-${k}" placeholder="${esc(dica)}"
+        oninput="setNomeCampo('${k}', this.value)" style="padding:7px 9px;font-size:13px">
+      ${lista('hn-'+k, sugestoes)}
+    </div>`;
+
+  if(!aberto) return `
+    <div class="mini" style="margin:-8px 0 14px">
+      <a href="#" onclick="S.nomeAberto=true;saveState();render();return false"
+         style="color:#1877f2;text-decoration:none;font-weight:600">⚙ montar o nome no padrão</a>
+    </div>`;
+
+  return `
+  <div class="box" style="background:#fafbff;border-color:#dfe3f3;padding:14px;margin-bottom:14px">
+    <div class="box-header" style="margin-bottom:10px">
+      <b style="font-size:13px">Montar o nome no padrão</b>
+      <a href="#" onclick="S.nomeAberto=false;saveState();render();return false"
+         style="font-size:12px;color:#65676b;text-decoration:none">esconder</a>
+    </div>
+    <div style="display:grid;grid-template-columns:70px 1.3fr 1fr 1.3fr 1.4fr;gap:8px">
+      ${campo('data','Data','10/12', [_dataHoje()])}
+      ${campo('bm','BM','PROXUS - BM02', h.bm)}
+      ${campo('conta','Conta','CA03 BR', h.conta)}
+      ${campo('produto','Produto','MEMOVANCE ML01', prods)}
+      ${campo('estrutura','Estrutura','CBO CC 1-1-5', h.estrutura)}
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;margin-top:4px;flex-wrap:wrap">
+      <code id="nome-preview" style="flex:1;min-width:240px;background:#fff;border:1px solid #e4e6eb;border-radius:6px;padding:7px 10px;font-size:12.5px;color:#1c1e21">${esc(montarNomeCampanha()||'(preencha os campos)')}</code>
+      <button class="btn btn-blue btn-sm" onclick="usarNomeMontado()">Usar este nome</button>
+    </div>
+    <div class="hint" style="margin-top:8px">
+      O painel de otimização tira o produto do 4º campo. ${prods.length
+        ? `Produtos cadastrados lá: <b>${prods.map(p=>esc(p)).join('</b>, <b>')}</b>.`
+        : 'Nenhum produto cadastrado no painel ainda, então não dá para conferir aqui.'}
+    </div>
+  </div>`;
+}
+
 function buildCamp(){
   const c=S.camp;
   const d=S.destino||{modo:'nova'};
@@ -2459,10 +2607,12 @@ function buildCamp(){
   return `
   <h2>Campanha</h2>
   ${buildDestino()}
+  ${buildMontadorNome()}
   <div class="row">
     <div class="fg">
       <label>Nome</label>
-      <input value="${esc(c.name)}" oninput="S.camp.name=this.value;saveState()" placeholder="Ex: Campanha Julho - Produto X">
+      <input value="${esc(c.name)}" oninput="S.camp.name=this.value;saveState();pintarAvisoNome()" placeholder="10/12 | PROXUS - BM02 | CA03 BR | MEMOVANCE ML01 | CBO CC 1-1-5">
+      <div id="aviso-nome">${htmlAvisoNome(c.name)}</div>
     </div>
     <div class="fg">
       <label>Objetivo</label>
