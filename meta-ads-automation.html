@@ -54,6 +54,19 @@ textarea{resize:vertical;min-height:72px}
 .dot{width:8px;height:8px;border-radius:50%;background:#42b72a}
 hr{border:none;border-top:1px solid #e4e6eb;margin:14px 0}
 .hint{font-size:11px;color:#999;margin-top:4px}
+.pais-barra{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center}
+.pais-grupo{font-size:12px;padding:5px 11px;border:1px solid #1877f2;border-radius:999px;background:#eef5ff;color:#1877f2;cursor:pointer;font-weight:600}
+.pais-grupo:hover{background:#1877f2;color:#fff}
+.pais-limpar{font-size:12px;padding:5px 11px;border:1px solid #ddd;border-radius:999px;background:#fff;color:#777;cursor:pointer}
+.pais-abrir{font-size:12px;color:#1877f2;cursor:pointer;text-decoration:underline;margin-left:4px}
+.pais-lista{margin-top:9px;border:1px solid #e4e6eb;border-radius:8px;padding:11px;max-height:260px;overflow:auto}
+.pais-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.pais-chip{font-size:12px;padding:4px 10px;border:1px solid #ddd;border-radius:999px;background:#fff;cursor:pointer;user-select:none}
+.pais-chip:hover{border-color:#1877f2}
+.pais-chip.on{background:#1877f2;border-color:#1877f2;color:#fff;font-weight:600}
+.pais-eco{font-size:12px;margin-top:7px;color:#65676b}
+.pais-eco b{color:#1c1e21}
+.pais-eco.ruim{color:#c5221f}
 .file-chosen{font-size:12px;color:#42b72a;margin-top:4px}
 </style>
 </head>
@@ -914,8 +927,36 @@ const PAISES = {
   'MEXICO':'MX','ARGENTINA':'AR','CHILE':'CL','COLOMBIA':'CO','PERU':'PE','URUGUAI':'UY','PARAGUAI':'PY',
   'CANADA':'CA','REINO UNIDO':'GB','INGLATERRA':'GB','UK':'GB',
   'ALEMANHA':'DE','FRANCA':'FR','ITALIA':'IT','HOLANDA':'NL','PAISES BAIXOS':'NL','IRLANDA':'IE','SUICA':'CH',
-  'AUSTRALIA':'AU','NOVA ZELANDIA':'NZ','JAPAO':'JP','INDIA':'IN','AFRICA DO SUL':'ZA'
+  'AUSTRALIA':'AU','NOVA ZELANDIA':'NZ','JAPAO':'JP','INDIA':'IN','AFRICA DO SUL':'ZA',
+  'BELGICA':'BE','AUSTRIA':'AT','SUECIA':'SE','NORUEGA':'NO','DINAMARCA':'DK','FINLANDIA':'FI',
+  'POLONIA':'PL','GRECIA':'GR','REPUBLICA TCHECA':'CZ','TCHEQUIA':'CZ','ROMENIA':'RO','HUNGRIA':'HU',
+  'EQUADOR':'EC','BOLIVIA':'BO','COSTA RICA':'CR','PANAMA':'PA','GUATEMALA':'GT','REPUBLICA DOMINICANA':'DO','REP. DOMINICANA':'DO','REP DOMINICANA':'DO',
+  'SINGAPURA':'SG','EMIRADOS ARABES':'AE','EMIRADOS ARABES UNIDOS':'AE','ISRAEL':'IL','ARABIA SAUDITA':'SA',
+  'FILIPINAS':'PH','MALASIA':'MY','TAILANDIA':'TH','INDONESIA':'ID','VIETNA':'VN','CINGAPURA':'SG',
+  'COREIA DO SUL':'KR','TURQUIA':'TR','HONG KONG':'HK','TAIWAN':'TW','CHINA':'CN','NIGERIA':'NG',
+  'EGITO':'EG','MARROCOS':'MA','QUENIA':'KE','PORTO RICO':'PR'
 };
+
+// Grupos prontos. Clicar num grupo TROCA a seleção inteira pela dele: é o que
+// resolve "quero rodar nos 5 de sempre" num clique. Para somar um país fora do
+// grupo, é só clicar no chip dele depois.
+const GRUPOS_PAIS = {
+  'Tier 1': ['US','CA','GB','AU','NZ'],
+  'Tier 1 + Irlanda': ['US','CA','GB','AU','NZ','IE'],
+  'Europa ocidental': ['DE','FR','IT','ES','PT','NL','BE','AT','CH','IE'],
+  'Nórdicos': ['SE','NO','DK','FI'],
+  'LATAM': ['BR','MX','AR','CL','CO','PE'],
+  'Só Brasil': ['BR']
+};
+
+// A lista que vira chip. Nome em português para ele reconhecer de bate-pronto;
+// o que vai para o Meta é sempre o código de duas letras.
+const PAIS_CHIPS = [
+  ['Gringa', [['US','EUA'],['CA','Canadá'],['GB','Reino Unido'],['AU','Austrália'],['NZ','Nova Zelândia'],['IE','Irlanda']]],
+  ['Europa', [['DE','Alemanha'],['FR','França'],['IT','Itália'],['ES','Espanha'],['PT','Portugal'],['NL','Holanda'],['BE','Bélgica'],['AT','Áustria'],['CH','Suíça'],['SE','Suécia'],['NO','Noruega'],['DK','Dinamarca'],['FI','Finlândia'],['PL','Polônia'],['GR','Grécia'],['CZ','Tchéquia'],['RO','Romênia'],['HU','Hungria'],['TR','Turquia']]],
+  ['LATAM', [['BR','Brasil'],['MX','México'],['AR','Argentina'],['CL','Chile'],['CO','Colômbia'],['PE','Peru'],['UY','Uruguai'],['PY','Paraguai'],['EC','Equador'],['BO','Bolívia'],['CR','Costa Rica'],['PA','Panamá'],['GT','Guatemala'],['DO','Rep. Dominicana'],['PR','Porto Rico']]],
+  ['Ásia, Oriente Médio e África', [['JP','Japão'],['KR','Coreia do Sul'],['SG','Singapura'],['HK','Hong Kong'],['TW','Taiwan'],['IN','Índia'],['PH','Filipinas'],['MY','Malásia'],['TH','Tailândia'],['ID','Indonésia'],['VN','Vietnã'],['AE','Emirados Árabes'],['SA','Arábia Saudita'],['IL','Israel'],['ZA','África do Sul'],['NG','Nigéria'],['EG','Egito'],['MA','Marrocos'],['KE','Quênia']]]
+];
 function paisCodigo(v){
   const bruto = String(v==null?'':v).trim();
   if(!bruto) return 'BR';
@@ -925,10 +966,37 @@ function paisCodigo(v){
 }
 function paisValido(v){ return /^[A-Z]{2}$/.test(paisCodigo(v)); }
 
+/* Vários países no mesmo conjunto.
+ * O campo continua sendo texto livre, separado por vírgula, para não quebrar o
+ * que já está salvo no navegador ("BR" sozinho segue valendo). Aceita também
+ * ponto e vírgula, barra e quebra de linha, porque é assim que sai quando ele
+ * cola de uma planilha. A ordem que ele digitou é mantida e repetido não entra
+ * duas vezes: o Meta recusa o conjunto inteiro com país duplicado na lista. */
+function paisesEscolhidos(v){
+  const bruto = String(v==null?'':v).trim();
+  if(!bruto) return [];
+  const vistos = new Set(), saida = [];
+  bruto.split(/[,;/|\n\r\t]+/).forEach(p=>{
+    const t = p.trim(); if(!t) return;
+    const c = paisCodigo(t);
+    if(!vistos.has(c)){ vistos.add(c); saida.push(c); }
+  });
+  return saida;
+}
+// O que realmente vai para o Meta. Campo vazio continua caindo em BR, que era
+// o padrão antigo, para ninguém subir campanha sem geo por engano.
+function paisesCodigos(v){
+  const l = paisesEscolhidos(v);
+  return l.length ? l : ['BR'];
+}
+function paisesRuins(v){
+  return paisesEscolhidos(v).filter(c => !/^[A-Z]{2}$/.test(c));
+}
+
 // ── Posicionamentos ───────────────────────────────────────────────────────────
 function buildTargeting(adset){
   const targeting = {
-    geo_locations:{ countries: [paisCodigo(adset.country)] },
+    geo_locations:{ countries: paisesCodigos(adset.country) },
     age_min: parseInt(adset.ageMin)||18,
     age_max: parseInt(adset.ageMax)||65,
     // Meta exige declarar Público Advantage+ explicitamente (erro 1870227)
@@ -1319,12 +1387,19 @@ async function run(){
 
   // País conferido ANTES de qualquer criação: errar aqui no meio deixava a
   // campanha criada e o conjunto não, e aí sobrava campanha órfã na conta.
-  const paisRuim = S.adsets.find(a => !paisValido(a.country));
+  const paisRuim = S.adsets.map(a => ({a, ruins: paisesRuins(a.country)})).find(x => x.ruins.length);
   if(paisRuim){
-    log('✗ País inválido no conjunto "'+(paisRuim.name||'sem nome')+'": "'+(paisRuim.country||'')+'".','e');
-    log('  Use o código de duas letras (BR, US, PT) ou o nome em português (Brasil, EUA, Portugal). Nada foi criado.','e');
+    log('✗ País inválido no conjunto "'+(paisRuim.a.name||'sem nome')+'": '+paisRuim.ruins.map(c=>'"'+c+'"').join(', ')+'.','e');
+    log('  Use o código de duas letras (BR, US, PT) ou o nome em português (Brasil, EUA, Portugal). Para vários, separe por vírgula. Nada foi criado.','e');
     S.running=false; S._tokenForcado=null; render(); return;
   }
+  // Lista grande o Meta costuma recusar. Não bloqueio, porque o limite muda por
+  // conta e eu não quero travar uma subida que ia passar; mas aviso antes de
+  // criar, que é quando ainda dá para desistir sem deixar campanha órfã.
+  S.adsets.forEach(a=>{
+    const n = paisesCodigos(a.country).length;
+    if(n > 25) log('O conjunto "'+(a.name||'sem nome')+'" está com '+n+' países. Acima de 25 o Meta costuma recusar a lista.','w');
+  });
 
   if(S.ads.some(a=>a.type==='catalog')){
     log('Testando o anúncio de catálogo no Meta antes de criar qualquer coisa…','i');
@@ -1821,6 +1896,84 @@ function setMetaConjunto(id, valor){
   }
   render();
 }
+/* ── Seletor de países ──────────────────────────────────────────────────────
+ * A lista fica fechada por padrão para o formulário não inchar: são mais de 50
+ * chips. O estado de aberto vive fora do S porque é só da tela, não faz parte
+ * da subida e não precisa ir para o armazenamento do navegador. */
+let _paisAberto = {};
+
+function togglePais(adsetId, cod){
+  const a = S.adsets.find(x=>x.id===adsetId); if(!a) return;
+  const atuais = paisesEscolhidos(a.country);
+  const novos = atuais.includes(cod) ? atuais.filter(c=>c!==cod) : [...atuais, cod];
+  a.country = novos.join(', ');
+  saveState(); render();
+}
+function grupoPais(adsetId, nome){
+  const a = S.adsets.find(x=>x.id===adsetId); if(!a) return;
+  const g = GRUPOS_PAIS[nome]; if(!g) return;
+  a.country = g.join(', ');
+  saveState(); render();
+}
+function limparPais(adsetId){
+  const a = S.adsets.find(x=>x.id===adsetId); if(!a) return;
+  a.country = '';
+  saveState(); render();
+}
+function abrirListaPais(adsetId){
+  _paisAberto[adsetId] = !_paisAberto[adsetId];
+  render();
+}
+// Copia os países de um conjunto para todos os outros. Com 5 ou 6 conjuntos na
+// mesma subida, repetir a lista em cada um é onde ele perdia tempo.
+function paisParaTodos(adsetId){
+  const a = S.adsets.find(x=>x.id===adsetId); if(!a) return;
+  const outros = S.adsets.filter(x=>x.id!==adsetId);
+  if(!outros.length) return;
+  outros.forEach(x=>{ x.country = a.country; });
+  saveState(); render();
+  log('Apliquei '+paisesCodigos(a.country).join(', ')+' em '+outros.length+' outro(s) conjunto(s).','i');
+}
+
+function htmlEcoPais(v){
+  const esc2 = (t)=>esc(String(t));
+  const ruins = paisesRuins(v);
+  if(ruins.length)
+    return '<span class="pais-eco ruim">⚠️ Não reconheci '+ruins.map(c=>'<b>'+esc2(c)+'</b>').join(', ')+
+           '. Use o código de duas letras ou o nome em português.</span>';
+  const l = paisesEscolhidos(v);
+  if(!l.length)
+    return '<span class="pais-eco">Nenhum país escolhido. Vai subir como <b>BR</b>.</span>';
+  return '<span class="pais-eco">Vai para o Meta como <b>'+l.join(', ')+'</b> · '+
+         l.length+(l.length===1?' país':' países')+'</span>';
+}
+function htmlChipsPais(a){
+  const sel = paisesEscolhidos(a.country);
+  return PAIS_CHIPS.map(([grp, itens])=>`
+    <div class="pl-section">
+      <div class="pl-title">${grp}</div>
+      <div class="pais-chips">
+        ${itens.map(([cod,nome])=>`<span class="pais-chip ${sel.includes(cod)?'on':''}"
+          onclick="togglePais(${a.id},'${cod}')" title="${cod}">${nome}</span>`).join('')}
+      </div>
+    </div>`).join('');
+}
+/* Repinta so o aviso e os chips, nunca a tela inteira: render() troca o
+ * innerHTML da raiz e o campo perderia o foco a cada letra digitada.
+ * A espera de 350ms existe porque "Austra" no meio da digitacao nao e pais
+ * nenhum, e acender o aviso vermelho a cada tecla so atrapalha. */
+let _pintaPaisTimer = {};
+function pintarPais(adsetId){
+  clearTimeout(_pintaPaisTimer[adsetId]);
+  _pintaPaisTimer[adsetId] = setTimeout(()=>{
+    const a = S.adsets.find(x=>x.id===adsetId); if(!a) return;
+    const eco = $('pais-eco-'+adsetId);
+    if(eco) eco.innerHTML = htmlEcoPais(a.country);
+    const box = $('pais-lista-'+adsetId);
+    if(box) box.innerHTML = htmlChipsPais(a);
+  }, 350);
+}
+
 function togglePl(adsetId,pl){
   const a=S.adsets.find(a=>a.id===adsetId); if(!a) return;
   a.placements = a.placements.includes(pl)
@@ -2788,11 +2941,24 @@ function buildAdsetBox(a){
       </div>` : '<div></div>'}
 
     </div>
-    <div class="row3">
-      <div class="fg">
-        <label>País</label>
-        <input value="${esc(a.country||'BR')}" oninput="setAdset(${a.id},'country',this.value)" placeholder="BR, US, PT…" title="Código de duas letras (BR, US, PT) ou o nome em português (Brasil, EUA, Portugal)">
+    <div class="fg">
+      <label>Países</label>
+      <input value="${esc(a.country==null?'BR':a.country)}"
+        oninput="setAdset(${a.id},'country',this.value);pintarPais(${a.id})"
+        placeholder="US, CA, GB, AU, NZ"
+        title="Vários separados por vírgula. Vale o código de duas letras (US, CA) ou o nome em português (EUA, Canadá).">
+      <div id="pais-eco-${a.id}">${htmlEcoPais(a.country)}</div>
+      <div class="pais-barra">
+        ${Object.keys(GRUPOS_PAIS).map(g=>`<span class="pais-grupo" onclick="grupoPais(${a.id},'${esc(g)}')"
+          title="Troca a seleção por ${GRUPOS_PAIS[g].join(', ')}">${g} (${GRUPOS_PAIS[g].length})</span>`).join('')}
+        <span class="pais-limpar" onclick="limparPais(${a.id})">limpar</span>
+        ${S.adsets.length>1?`<span class="pais-limpar" onclick="paisParaTodos(${a.id})"
+          title="Copia esta lista para os outros ${S.adsets.length-1} conjunto(s)">aplicar nos outros conjuntos</span>`:''}
+        <span class="pais-abrir" onclick="abrirListaPais(${a.id})">${_paisAberto[a.id]?'▾ fechar a lista':'▸ escolher na lista'}</span>
       </div>
+      ${_paisAberto[a.id]?`<div class="pais-lista" id="pais-lista-${a.id}">${htmlChipsPais(a)}</div>`:''}
+    </div>
+    <div class="row">
       <div class="fg">
         <label>Idade Mín</label>
         <input type="number" value="${a.ageMin||18}" oninput="setAdset(${a.id},'ageMin',this.value)">
